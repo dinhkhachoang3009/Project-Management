@@ -12,6 +12,12 @@
 //
 // To change who plays which role, edit the emails + role maps below.
 // Reset command is simply: node scripts/seed-demo-data.mjs --wipe
+//
+// ALL dates are relative to the moment you run the script (daysFromNow):
+// due dates, start dates, comment timestamps and the seeded invite-link
+// expiry always land "3 days from today", so a reseed never looks stale.
+// The script also seeds one live member invite link (7d) for
+// "Cloud Platform & SRE" and prints its full join URL at the end.
 
 import dotenv from "dotenv";
 import mongoose from "mongoose";
@@ -24,6 +30,8 @@ import ActivityLog from "../models/activity.js";
 import Verification from "../models/verification.js";
 import WorkspaceInvite from "../models/workspace-invite.js";
 import { recordActivity } from "../libs/index.js";
+import jwt from "jsonwebtoken";
+import crypto from "crypto";
 
 dotenv.config();
 
@@ -142,6 +150,7 @@ const WORKSPACES = [
             comments: [
               { by: "u23", day: 1, text: "Failed again on yesterday's nightly — logs point to the payment iframe loading late" },
               { by: "u69", day: 1, text: "Suspected as much, will add a waitForSelector before asserting" },
+              { by: "u69", day: 2, text: "waitForSelector added — two clean nightly runs so far, one more before closing" },
             ],
           },
           {
@@ -184,7 +193,9 @@ const WORKSPACES = [
               { title: "Run axe scan on key routes", completed: false },
               { title: "Document violations", completed: false },
             ],
-            comments: [],
+            comments: [
+              { by: "u69", day: 1, text: "Scheduled the axe scan for this sprint — share the report as soon as it's out" },
+            ],
           },
           {
             title: "Investigate legacy session cookie bug",
@@ -195,7 +206,7 @@ const WORKSPACES = [
               { title: "Write regression test", completed: true },
             ],
             comments: [
-              { by: "u23", day: 1, text: "Two more reports came in from Chrome 116 users" },
+              { by: "u23", day: 1, text: "Two more reports came in from older Chrome builds" },
               { by: "u16", day: 2, text: "Root cause found: SameSite default change — fix deployed, test added" },
             ],
           },
@@ -275,7 +286,9 @@ const WORKSPACES = [
             description: "Collect 20 internal + external beta testers via TestFlight",
             status: "To Do", priority: "Low", dueIn: 20, born: -1, assignees: ["u16"],
             subtasks: [],
-            comments: [],
+            comments: [
+              { by: "u7a", day: 1, text: "First 5 names in from the design channel — keep collecting through Friday" },
+            ],
           },
           {
             title: "Evaluate React Native vs Flutter spike",
@@ -469,7 +482,9 @@ const WORKSPACES = [
             description: "Cordon and remove the previous generation worker pool",
             status: "To Do", priority: "Low", dueIn: 10, born: -1, assignees: ["u69"],
             subtasks: [{ title: "Confirm no scheduled pods remain", completed: false }],
-            comments: [],
+            comments: [
+              { by: "u9a", day: 1, text: "No pods scheduled on the old pool since last night — safe to cordon" },
+            ],
           },
           {
             title: "Run chaos game day on staging",
@@ -589,7 +604,9 @@ const WORKSPACES = [
             description: "Alertmanager routes with escalation policy",
             status: "To Do", priority: "Medium", dueIn: 20, born: -2, assignees: ["u9a"],
             subtasks: [],
-            comments: [],
+            comments: [
+              { by: "u23", day: 1, text: "Draft escalation policy is up — need you to confirm the on-call rotation" },
+            ],
           },
           {
             title: "Log retention policy review",
@@ -601,15 +618,15 @@ const WORKSPACES = [
             ],
           },
           {
-            title: "Migrate from free-tier APM",
-            description: "Export history and disable the vendor agent before credits ran out",
+            title: "Migrate from legacy APM agent",
+            description: "Export history and disable the vendor agent ahead of the OTel rollout",
             status: "Done", priority: "Medium", dueIn: -6, born: -15, assignees: ["u9a"], archived: true,
             subtasks: [
               { title: "Export last 30d of traces", completed: true },
               { title: "Disable vendor agent", completed: true },
             ],
             comments: [
-              { by: "u23", day: 1, text: "Credits were the trigger — good timing to standardize" },
+              { by: "u23", day: 1, text: "Contract renewal was the trigger — good timing to standardize" },
               { by: "u9a", day: 2, text: "Historical traces exported, dashboards switched to Prometheus" },
             ],
           },
@@ -645,6 +662,7 @@ const seed = async () => {
 
   const stats = { workspaces: 0, projects: 0, tasks: 0, archived: 0, comments: 0, subtasks: 0, activity: 0 };
   const perUser = Object.fromEntries(Object.keys(U).map((k) => [k, { tasks: 0, archived: 0, comments: 0 }]));
+  let linkInviteUrl = null;
 
   for (const wsSpec of WORKSPACES) {
     const owner = U[wsSpec.key];
@@ -664,6 +682,31 @@ const seed = async () => {
     stats.workspaces++;
     await recordActivity(owner._id, "created_workspace", "Workspace", workspace._id, { name: wsSpec.name });
     stats.activity++;
+
+    // Seed one live member invite link for the SRE workspace (expires run-date +7d)
+    // so the invite E2E flow can be tested immediately with a spare user.
+    // Token shape mirrors createInviteLink in workspace-controller.js.
+    if (wsSpec.key === "u69") {
+      const linkToken = jwt.sign(
+        {
+          workspaceId: workspace._id,
+          role: "member",
+          purpose: "workspace-join",
+          jti: crypto.randomUUID(),
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+      await WorkspaceInvite.create({
+        workspaceId: workspace._id,
+        token: linkToken,
+        type: "link",
+        role: "member",
+        expiresAt: daysFromNow(7),
+      });
+      const base = process.env.FRONTEND_URL?.trim() || "http://localhost:5173";
+      linkInviteUrl = `${base}/workspace-invite/${workspace._id}?tk=${linkToken}`;
+    }
 
     const projectIds = [];
     for (const pSpec of wsSpec.projects) {
@@ -778,6 +821,11 @@ const seed = async () => {
   }
   const spareCount = (await User.countDocuments({})) - Object.keys(U).length;
   console.log(`Spare users untouched: ${spareCount} (dinhkhachoang12, dinhkhachoang14, dinhkhachoang24)`);
+  if (linkInviteUrl) {
+    console.log("\nSeeded invite link (member, expires 7 days from now):");
+    console.log(`  ${linkInviteUrl}`);
+    console.log("  Use it with a spare user (12/14/24) to test the invite flow end-to-end.");
+  }
 };
 
 const main = async () => {
