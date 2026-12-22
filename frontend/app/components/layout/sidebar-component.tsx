@@ -1,17 +1,6 @@
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/provider/auth-context";
 import type { Workspace } from "@/types";
-import {
-  CheckCircle2,
-  ChevronsLeft,
-  ChevronsRight,
-  LayoutDashboard,
-  ListCheck,
-  LogOut,
-  Settings,
-  Users,
-  Wrench,
-} from "lucide-react";
+import { CheckCircle2, ChevronsLeft, ChevronsRight, LayoutDashboard, ListCheck, Settings, Users, Wrench } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
@@ -28,7 +17,6 @@ export const SidebarComponent = ({
 }: {
   currentWorkspace: Workspace | null;
 }) => {
-  const { user, logout } = useAuth();
   const [isCollapsed, setIsCollapsed] = useState(false);
 
   const navItems = [
@@ -113,18 +101,6 @@ export const SidebarComponent = ({
           currentWorkspace={currentWorkspace}
         />
       </ScrollArea>
-
-      <div>
-        <Button
-          variant={"ghost"}
-          size={isCollapsed ? "icon" : "default"}
-          aria-label="Logout"
-          onClick={logout}
-        >
-          <LogOut className={cn("size-4", isCollapsed && "mr-2")} />
-          <span className="hidden md:block">Logout</span>
-        </Button>
-      </div>
     </div>
   );
 };
