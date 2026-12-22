@@ -59,11 +59,10 @@ export const StatisticsCharts = ({
           </div>
           <ChartLine className="size-5 text-muted-foreground" />
         </CardHeader>
-        <CardContent className="w-full overflow-x-auto md:overflow-x-hidden">
-          <div className="min-w-[350px]">
-            <ChartContainer
-              className="h-[300px]"
-              config={{
+        <CardContent className="w-full">
+          <ChartContainer
+            className="aspect-auto h-[300px] w-full"
+            config={{
                 completed: { color: CHART_COLOR.completed },
                 inProgress: { color: CHART_COLOR.inProgress },
                 todo: { color: CHART_COLOR.todo },
@@ -107,7 +106,6 @@ export const StatisticsCharts = ({
                 <ChartLegend content={<ChartLegendContent />} />
               </LineChart>
             </ChartContainer>
-          </div>
         </CardContent>
       </Card>
 
@@ -121,11 +119,10 @@ export const StatisticsCharts = ({
           </div>
           <ChartPie className="size-5 text-muted-foreground" />
         </CardHeader>
-        <CardContent className="w-full overflow-x-auto md:overflow-x-hidden">
-          <div className="min-w-[350px]">
-            <ChartContainer
-              className="h-[300px]"
-              config={{
+        <CardContent className="w-full">
+          <ChartContainer
+            className="aspect-auto h-[300px] w-full"
+            config={{
                 Completed: { color: CHART_COLOR.Completed },
                 Planning: { color: CHART_COLOR.Planning },
                 "In Progress": { color: CHART_COLOR["In Progress"] },
@@ -155,7 +152,6 @@ export const StatisticsCharts = ({
                 <ChartLegend content={<ChartLegendContent />} />
               </PieChart>
             </ChartContainer>
-          </div>
         </CardContent>
       </Card>
 
@@ -168,11 +164,10 @@ export const StatisticsCharts = ({
             <CardDescription>Task priority breakdown</CardDescription>
           </div>
         </CardHeader>
-        <CardContent className="w-full overflow-x-auto md:overflow-x-hidden">
-          <div className="min-w-[350px]">
-            <ChartContainer
-              className="h-[300px]"
-              config={{
+        <CardContent className="w-full">
+          <ChartContainer
+            className="aspect-auto h-[300px] w-full"
+            config={{
                 High: { color: CHART_COLOR.High },
                 Medium: { color: CHART_COLOR.Medium },
                 Low: { color: CHART_COLOR.Low },
@@ -200,7 +195,6 @@ export const StatisticsCharts = ({
                 <ChartLegend content={<ChartLegendContent />} />
               </PieChart>
             </ChartContainer>
-          </div>
         </CardContent>
       </Card>
 
@@ -214,11 +208,10 @@ export const StatisticsCharts = ({
           </div>
           <ChartBarBig className="h-5 w-5 text-muted-foreground" />
         </CardHeader>
-        <CardContent className="w-full overflow-x-auto md:overflow-x-hidden">
-          <div className="min-w-[350px]">
-            <ChartContainer
-              className="h-[300px]"
-              config={{
+        <CardContent className="w-full">
+          <ChartContainer
+            className="aspect-auto h-[300px] w-full"
+            config={{
                 completed: { color: CHART_COLOR.completed },
                 total: { color: CHART_COLOR.total },
               }}
@@ -256,7 +249,6 @@ export const StatisticsCharts = ({
                 <ChartLegend content={<ChartLegendContent />} />
               </BarChart>
             </ChartContainer>
-          </div>
         </CardContent>
       </Card>
     </div>
