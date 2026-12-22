@@ -164,6 +164,15 @@ const ProjectDetails = () => {
           <TabsContent value="all" className="m-0">
             <TaskBoard tasks={filteredTasks} readOnly={!canCreateTask} />
           </TabsContent>
+          <TabsContent value="todo" className="m-0">
+            <TaskColumn title="To Do" tasks={filteredTasks} readOnly={!canCreateTask} />
+          </TabsContent>
+          <TabsContent value="in-progress" className="m-0">
+            <TaskColumn title="In Progress" tasks={filteredTasks} readOnly={!canCreateTask} />
+          </TabsContent>
+          <TabsContent value="done" className="m-0">
+            <TaskColumn title="Done" tasks={filteredTasks} readOnly={!canCreateTask} />
+          </TabsContent>
         </Tabs>
       </div>
 
