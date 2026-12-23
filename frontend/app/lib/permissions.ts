@@ -10,6 +10,18 @@ export const canManageProject = (
   return workspaceRole === "owner" || workspaceRole === "admin";
 };
 
+// Permission Model v2 (Task 5): mirrors the backend comment read gate in
+// libs/permissions.js canViewComments — a project manager/contributor can
+// always view comments; a workspace admin/owner can view them even without a
+// project role. Everyone else (e.g. a plain workspace member not in the
+// project) gets 403 from the backend, so the FE must not render the section.
+export const canViewComments = (
+  projectRole: string | null | undefined,
+  workspaceRole: string | null | undefined
+): boolean =>
+  ["manager", "contributor"].includes(projectRole ?? "") ||
+  ["admin", "owner"].includes(workspaceRole ?? "");
+
 interface ProjectLike {
   members?: { user: string | { _id: string }; role: string }[];
 }

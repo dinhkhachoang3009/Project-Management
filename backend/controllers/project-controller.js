@@ -157,13 +157,15 @@ const getProjectDetails = async (req, res) => {
       });
     }
 
-    const isMember = project.members.some(
+    const workspace = await Workspace.findById(project.workspace, "members");
+
+    const isWsMember = workspace?.members.some(
       (member) => member.user.toString() === req.user._id.toString()
     );
 
-    if (!isMember) {
+    if (!isWsMember) {
       return res.status(403).json({
-        message: "You are not a member of this project",
+        message: "You are not a member of this workspace",
       });
     }
 

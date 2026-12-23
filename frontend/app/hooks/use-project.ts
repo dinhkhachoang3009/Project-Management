@@ -1,7 +1,7 @@
 import type { CreateProjectFormData } from "@/components/project/create-project";
 import { deleteData, fetchData, postData, updateData } from "@/lib/fetch-util";
 import { useAuth } from "@/provider/auth-context";
-import type { Project } from "@/types";
+import type { Project, Workspace } from "@/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 
@@ -15,6 +15,21 @@ export const useUserProjectRole = (project?: Project | null) => {
     );
     return member?.role || null;
   }, [project, user]);
+};
+
+// Permission Model v2 (Task 5): same lookup pattern as useUserProjectRole,
+// for the current user's workspace role (needed for gates like
+// canViewComments where a ws admin/owner counts without a project role).
+export const useUserWorkspaceRole = (workspace?: Workspace | null) => {
+  const { user } = useAuth();
+
+  return useMemo(() => {
+    if (!workspace?.members || !user?._id) return null;
+    const member = workspace.members.find(
+      (m) => m.user._id.toString() === user._id.toString()
+    );
+    return member?.role || null;
+  }, [workspace, user]);
 };
 
 export const UseCreateProject = () => {

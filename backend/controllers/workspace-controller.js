@@ -110,7 +110,6 @@ const getWorkspaceProjects = async (req, res) => {
     const projects = await Project.find({
       workspace: workspaceId,
       isArchived: false,
-      members: { $elemMatch: { user: req.user._id } },
     })
       .populate("tasks", "status")
       .sort({ createdAt: -1 })

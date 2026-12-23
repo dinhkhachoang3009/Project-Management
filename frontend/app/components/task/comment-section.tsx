@@ -12,7 +12,15 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { formatDistanceToNow } from "date-fns";
 import { Loader } from "@/components/loader";
 
-export const CommentSection = ({ taskId }: { taskId: string }) => {
+export const CommentSection = ({
+  taskId,
+  readOnly = false,
+}: {
+  taskId: string;
+  /** Fix wave: hides ONLY the input block (list still renders) for personas
+   *  that can view comments but not post them. */
+  readOnly?: boolean;
+}) => {
   const [newComment, setNewComment] = useState("");
 
   const { mutate: addComment, isPending } = useAddCommentMutation();
@@ -95,24 +103,28 @@ export const CommentSection = ({ taskId }: { taskId: string }) => {
         )}
       </ScrollArea>
 
-      <Separator className="my-4" />
+      {!readOnly && (
+        <>
+          <Separator className="my-4" />
 
-      <div className="mt-4">
-        <Textarea
-          placeholder="Add a comment"
-          value={newComment}
-          onChange={(e) => setNewComment(e.target.value)}
-        />
+          <div className="mt-4">
+            <Textarea
+              placeholder="Add a comment"
+              value={newComment}
+              onChange={(e) => setNewComment(e.target.value)}
+            />
 
-        <div className="flex justify-end mt-4">
-          <Button
-            disabled={!newComment.trim() || isPending}
-            onClick={handleAddComment}
-          >
-            Post Comment
-          </Button>
-        </div>
-      </div>
+            <div className="flex justify-end mt-4">
+              <Button
+                disabled={!newComment.trim() || isPending}
+                onClick={handleAddComment}
+              >
+                Post Comment
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 };

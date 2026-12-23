@@ -1,9 +1,10 @@
 import Project from "../models/project.js";
 import Task from "../models/task.js";
 import User from "../models/user.js";
+import Workspace from "../models/workspace.js";
 import ActivityLog from "../models/activity.js";
 import { recordActivity } from "../libs/index.js";
-import { resolveTaskMember } from "../libs/permissions.js";
+import { resolveTaskAccess, resolveTaskMember } from "../libs/permissions.js";
 
 // B3b (D4): assignees must be existing users who are members of the task's
 // project — any project role (incl. viewer). Invalid ids → 400 before any
@@ -135,13 +136,19 @@ const getProjectTasks = async (req, res) => {
       return res.status(404).json({ message: "Project not found" });
     }
 
-    const isMember = project.members.some(
-      (member) => member.user._id.toString() === req.user._id.toString()
+    // Fix wave C1: the project board read is gated on workspace membership
+    // (same pattern as getProjectDetails) — every ws member of any role can
+    // read; only non-ws users are 403'd. Project membership no longer gates
+    // the read.
+    const workspace = await Workspace.findById(project.workspace, "members");
+
+    const isWsMember = workspace?.members.some(
+      (member) => member.user.toString() === req.user._id.toString()
     );
 
-    if (!isMember) {
+    if (!isWsMember) {
       return res.status(403).json({
-        message: "You are not a member of this project",
+        message: "You are not a member of this workspace",
       });
     }
 
@@ -163,33 +170,29 @@ const getTaskById = async (req, res) => {
   try {
     const { taskId } = req.params;
 
-    const task = await Task.findById(taskId)
-      .populate("assignees", "name email profilePicture")
-      .populate("watchers", "name email profilePicture")
-      .populate("createdBy", "name email profilePicture");
-
-    if (!task) {
-      return res.status(404).json({ message: "Task not found" });
-    }
-
-    const project = await Project.findById(task.project).populate(
-      "members.user",
-      "name email profilePicture"
+    // D1: task detail is readable by ANY workspace member — project
+    // membership no longer gates the read
+    const { task, project, wsRole, error, status } = await resolveTaskAccess(
+      taskId,
+      req.user._id
     );
+    if (error) return res.status(status).json({ message: error });
 
-    if (!project) {
-      return res.status(404).json({ message: "Project not found" });
-    }
-
-    const isMember = project.members.some(
-      (member) => member.user._id.toString() === req.user._id.toString()
-    );
-
-    if (!isMember) {
+    if (!wsRole) {
       return res.status(403).json({
-        message: "You are not a member of this project",
+        message: "You are not a member of this workspace",
       });
     }
+
+    await Task.populate(task, [
+      { path: "assignees", select: "name email profilePicture" },
+      { path: "watchers", select: "name email profilePicture" },
+      { path: "createdBy", select: "name email profilePicture" },
+    ]);
+    await Project.populate(project, {
+      path: "members.user",
+      select: "name email profilePicture",
+    });
 
     res.status(200).json({ task, project });
   } catch (error) {
@@ -495,11 +498,18 @@ const getActivityByResourceId = async (req, res) => {
   try {
     const { resourceId } = req.params;
 
-    const { error, status } = await resolveTaskMember(
+    // D1: activity is readable by ANY workspace member
+    const { wsRole, error, status } = await resolveTaskAccess(
       resourceId,
       req.user._id
     );
     if (error) return res.status(status).json({ message: error });
+
+    if (!wsRole) {
+      return res.status(403).json({
+        message: "You are not a member of this workspace",
+      });
+    }
 
     const activities = await ActivityLog.find({ resourceId })
       .populate("user", "name email profilePicture")

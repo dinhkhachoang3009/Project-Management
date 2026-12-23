@@ -1,7 +1,7 @@
 import Comment from "../models/comment.js";
 import ActivityLog from "../models/activity.js";
 import { recordActivity } from "../libs/index.js";
-import { resolveTaskMember } from "../libs/permissions.js";
+import { canViewComments, resolveTaskAccess, resolveTaskMember } from "../libs/permissions.js";
 
 const addComment = async (req, res) => {
   try {
@@ -47,8 +47,19 @@ const getCommentsByTaskId = async (req, res) => {
   try {
     const { taskId } = req.params;
 
-    const { error, status } = await resolveTaskMember(taskId, req.user._id);
+    const { projectRole, wsRole, error, status } = await resolveTaskAccess(
+      taskId,
+      req.user._id
+    );
     if (error) return res.status(status).json({ message: error });
+
+    // R4: comment reads need a project manager/contributor role, or a
+    // workspace admin/owner role without one
+    if (!canViewComments(projectRole, wsRole)) {
+      return res.status(403).json({
+        message: "You do not have permission to view comments",
+      });
+    }
 
     const comments = await Comment.find({ task: taskId })
       .populate("author", "name email profilePicture")
