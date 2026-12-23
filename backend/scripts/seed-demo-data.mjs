@@ -36,6 +36,8 @@ import crypto from "crypto";
 dotenv.config();
 
 // ============ EDIT HERE: the 7 seeded users (12/14/24 stay untouched spares) ============
+// Note: ut2 (t2) is a workspace member belonging to NO project — the test user
+// for the Request-to-join flow (R6).
 const USER_EMAILS = {
   u7a: "dinhkhachoang7a@gmail.com",
   u69: "dinhkhachoang69@gmail.com",
@@ -79,7 +81,7 @@ const WORKSPACES = [
     description: "Software product development: customer portal, mobile app, platform maintenance",
     color: "#3B82F6",
     born: -62,
-    roles: { u7a: "owner", u69: "admin", u23: "member", u16: "member", u11: "viewer" },
+    roles: { u7a: "owner", u69: "admin", u23: "member", u16: "member", u11: "member" },
     projects: [
       {
         title: "Customer Portal v2",
@@ -89,7 +91,7 @@ const WORKSPACES = [
         dueIn: 15,
         progress: 45,
         tags: ["frontend", "react"],
-        roles: { u69: "manager", u23: "contributor", u16: "contributor", u11: "viewer" },
+        roles: { u69: "manager", u23: "contributor", u16: "contributor" },
         tasks: [
           {
             title: "Design login flow wireframes",
@@ -220,7 +222,7 @@ const WORKSPACES = [
         dueIn: 45,
         progress: 15,
         tags: ["mobile", "ios"],
-        roles: { u7a: "manager", u16: "contributor", u11: "viewer" },
+        roles: { u7a: "manager", u16: "contributor" },
         tasks: [
           {
             title: "Define minimum viable feature set",
@@ -405,7 +407,7 @@ const WORKSPACES = [
     description: "Infrastructure, reliability and platform tooling",
     color: "#F59E0B",
     born: -36,
-    roles: { u69: "owner", u23: "admin", u7a: "member", u9a: "member", ut2: "viewer" },
+    roles: { u69: "owner", u23: "admin", u7a: "member", u9a: "member", ut2: "member" },
     projects: [
       {
         title: "Kubernetes Cluster Upgrade",
@@ -415,7 +417,7 @@ const WORKSPACES = [
         dueIn: 20,
         progress: 55,
         tags: ["k8s", "infra"],
-        roles: { u23: "manager", u9a: "contributor", u7a: "contributor", u69: "contributor", ut2: "viewer" },
+        roles: { u23: "manager", u9a: "contributor", u7a: "contributor", u69: "contributor" },
         tasks: [
           {
             title: "Terraform modules for new node groups",
@@ -547,7 +549,7 @@ const WORKSPACES = [
         dueIn: 40,
         progress: 20,
         tags: ["observability", "prometheus"],
-        roles: { u23: "manager", u9a: "contributor", ut2: "viewer" },
+        roles: { u23: "manager", u9a: "contributor" },
         tasks: [
           {
             title: "Evaluate OpenTelemetry vs vendor agents",

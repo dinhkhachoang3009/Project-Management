@@ -22,6 +22,8 @@ const activityLogSchema = new mongoose.Schema(
         "updated_workspace",
         "added_comment",
         "joined_workspace",
+        "requested_project_join",
+        "joined_project",
       ],
     },
     resourceType: {
