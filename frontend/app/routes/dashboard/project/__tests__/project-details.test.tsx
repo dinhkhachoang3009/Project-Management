@@ -1,11 +1,20 @@
 import { describe, expect, test, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import ProjectDetails from '../project-details';
 
-const { projectTasksMock, workspaceDetailsMock } = vi.hoisted(() => ({
+const {
+  projectTasksMock,
+  workspaceDetailsMock,
+  joinRequestsMock,
+  joinRequestStatusMock,
+  requestJoinMock,
+} = vi.hoisted(() => ({
   projectTasksMock: vi.fn(),
   workspaceDetailsMock: vi.fn(),
+  joinRequestsMock: vi.fn(),
+  joinRequestStatusMock: vi.fn(),
+  requestJoinMock: vi.fn(),
 }));
 
 vi.mock('@/provider/auth-context', () => ({
@@ -23,8 +32,23 @@ vi.mock('@/hooks/use-workspace', () => ({
   useGetWorkspaceDetailsQuery: () => workspaceDetailsMock(),
 }));
 
+vi.mock('@/hooks/use-join-request', () => ({
+  useGetJoinRequestsQuery: (_projectId: string, enabled: boolean) =>
+    joinRequestsMock(enabled),
+  useMyJoinRequestStatusQuery: () => joinRequestStatusMock(),
+  useRequestJoinProjectMutation: () => ({
+    mutate: requestJoinMock,
+    isPending: false,
+  }),
+  useResolveJoinRequestMutation: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock('@/components/project/edit-project-dialog', () => ({
   EditProjectDialog: () => null,
+}));
+
+vi.mock('@/components/project/join-requests-dialog', () => ({
+  JoinRequestsDialog: () => null,
 }));
 
 vi.mock('@/components/task/create-task-dialog', () => ({
@@ -59,9 +83,13 @@ const renderProjectDetails = () =>
 const setup = ({
   projectMembers,
   workspaceRole,
+  joinRequestCount = 0,
+  myJoinRequestStatus = 'none',
 }: {
   projectMembers?: { user: { _id: string }; role: string }[];
   workspaceRole?: string | null;
+  joinRequestCount?: number;
+  myJoinRequestStatus?: 'none' | 'pending' | 'approved' | 'rejected';
 }) => {
   projectTasksMock.mockReturnValue({
     data: {
@@ -81,6 +109,13 @@ const setup = ({
           isLoading: false,
         }
   );
+  joinRequestsMock.mockReturnValue({
+    data: { requests: [], count: joinRequestCount },
+  });
+  joinRequestStatusMock.mockReturnValue({
+    data: { status: myJoinRequestStatus },
+  });
+  requestJoinMock.mockClear();
 };
 
 describe('ProjectDetails — non-member read-only board (Permission Model v2, Task 5)', () => {
@@ -119,5 +154,90 @@ describe('ProjectDetails — non-member read-only board (Permission Model v2, Ta
 
     expect(screen.getByRole('button', { name: 'Add Task' })).toBeInTheDocument();
     expect(screen.getByTitle('Mark as Done')).toBeInTheDocument();
+  });
+});
+
+describe('ProjectDetails — request-to-join (Permission Model v2 Phase 3, Task 14)', () => {
+  test('shows the Requests button for an approver (ws admin) and hides it for a plain member', () => {
+    setup({ projectMembers: [mkMember('user-2', 'manager')], workspaceRole: 'admin' });
+    const { unmount } = renderProjectDetails();
+
+    expect(screen.getByRole('button', { name: 'Requests' })).toBeInTheDocument();
+    // the pending-requests query is only enabled for approvers
+    expect(joinRequestsMock).toHaveBeenCalledWith(true);
+    unmount();
+
+    setup({ projectMembers: [mkMember('user-2', 'manager')], workspaceRole: 'member' });
+    renderProjectDetails();
+
+    expect(screen.queryByRole('button', { name: 'Requests' })).not.toBeInTheDocument();
+  });
+
+  test('shows the red dot on Requests only when there are pending requests', () => {
+    setup({
+      projectMembers: [mkMember('user-2', 'manager')],
+      workspaceRole: 'admin',
+      joinRequestCount: 2,
+    });
+    const { unmount } = renderProjectDetails();
+
+    expect(screen.getByTestId('requests-dot')).toBeInTheDocument();
+    unmount();
+
+    setup({
+      projectMembers: [mkMember('user-2', 'manager')],
+      workspaceRole: 'admin',
+      joinRequestCount: 0,
+    });
+    renderProjectDetails();
+
+    expect(screen.queryByTestId('requests-dot')).not.toBeInTheDocument();
+  });
+
+  test('a workspace member without a project role can request to join', () => {
+    setup({
+      projectMembers: [mkMember('user-2', 'manager')],
+      workspaceRole: 'member',
+      myJoinRequestStatus: 'none',
+    });
+    renderProjectDetails();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Request to join' }));
+    expect(requestJoinMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('shows "Requested" (disabled) while the own join request is pending', () => {
+    setup({
+      projectMembers: [mkMember('user-2', 'manager')],
+      workspaceRole: 'member',
+      myJoinRequestStatus: 'pending',
+    });
+    renderProjectDetails();
+
+    const button = screen.getByRole('button', { name: 'Requested' });
+    expect(button).toBeDisabled();
+  });
+
+  test('shows the join button again for an approved-then-removed member (gates on actual membership)', () => {
+    setup({
+      projectMembers: [mkMember('user-2', 'manager')],
+      workspaceRole: 'member',
+      myJoinRequestStatus: 'approved',
+    });
+    renderProjectDetails();
+
+    const button = screen.getByRole('button', { name: 'Request to join' });
+    expect(button).not.toBeDisabled();
+  });
+
+  test('never shows the join button for an existing project member', () => {
+    setup({
+      projectMembers: [mkMember('user-1', 'contributor')],
+      workspaceRole: 'member',
+      myJoinRequestStatus: 'none',
+    });
+    renderProjectDetails();
+
+    expect(screen.queryByRole('button', { name: 'Request to join' })).not.toBeInTheDocument();
   });
 });
