@@ -125,24 +125,28 @@ const TaskDetails = () => {
         </div>
 
         <div className="flex space-x-2 mt-4 md:mt-0">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleWatchTask}
-            disabled={isWatching}
-          >
-            {isUserWatching ? (
-              <>
-                <EyeOff className="mr-2 size-4" />
-                Unwatch
-              </>
-            ) : (
-              <>
-                <Eye className="mr-2 size-4" />
-                Watch
-              </>
-            )}
-          </Button>
+          {/* Watch is a project-member feature: backend requires project
+              membership, so hide it for every observer persona. */}
+          {!isReadOnly && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleWatchTask}
+              disabled={isWatching}
+            >
+              {isUserWatching ? (
+                <>
+                  <EyeOff className="mr-2 size-4" />
+                  Unwatch
+                </>
+              ) : (
+                <>
+                  <Eye className="mr-2 size-4" />
+                  Watch
+                </>
+              )}
+            </Button>
+          )}
 
           {!isReadOnly && (
             <Button

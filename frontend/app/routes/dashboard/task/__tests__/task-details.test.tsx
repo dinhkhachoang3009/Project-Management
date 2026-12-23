@@ -170,10 +170,10 @@ describe('TaskDetails — read-only observers (Permission Model v2 fix wave C2)'
     // title edit affordance hidden (readOnly passes through to TaskTitle)
     const titleProps = taskTitleProps.mock.calls.at(-1)?.[0];
     expect(titleProps).toMatchObject({ readOnly: true });
-    // archive affordance hidden; watch stays available
+    // archive + watch affordances hidden (watch requires project membership)
     expect(screen.queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Watch' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Unwatch' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Watch' })).toBeInTheDocument();
   };
 
   test('renders the page read-only for a plain workspace member who is not a project member', () => {
@@ -211,6 +211,7 @@ describe('TaskDetails — read-only observers (Permission Model v2 fix wave C2)'
     const titleProps = taskTitleProps.mock.calls.at(-1)?.[0];
     expect(titleProps).toMatchObject({ readOnly: false });
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Watch' })).toBeInTheDocument();
     expect(commentSectionProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: false });
   });
 });
