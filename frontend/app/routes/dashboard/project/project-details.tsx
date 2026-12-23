@@ -1,6 +1,7 @@
 import { BackButton } from "@/components/back-button";
 import { Loader } from "@/components/loader";
 import { EditProjectDialog } from "@/components/project/edit-project-dialog";
+import { JoinRequestsDialog } from "@/components/project/join-requests-dialog";
 import { CreateTaskDialog } from "@/components/task/create-task-dialog";
 import { TaskCard } from "@/components/task/task-card";
 import { Badge } from "@/components/ui/badge";
@@ -8,16 +9,21 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useProjectTasksQuery } from "@/hooks/use-task";
-import { useUserProjectRole } from "@/hooks/use-project";
+import {
+  useGetJoinRequestsQuery,
+  useMyJoinRequestStatusQuery,
+  useRequestJoinProjectMutation,
+} from "@/hooks/use-join-request";
+import { useUserProjectRole, useUserWorkspaceRole } from "@/hooks/use-project";
 import { useGetWorkspaceDetailsQuery } from "@/hooks/use-workspace";
-import { useAuth } from "@/provider/auth-context";
 import { canManageProject } from "@/lib/permissions";
 import { getProjectProgress } from "@/lib";
 import { NoDataFound } from "@/components/no-data-found";
-import type { Project, Task, TaskStatus } from "@/types";
+import type { Project, Task, TaskStatus, Workspace } from "@/types";
 import { Pencil } from "lucide-react";
 import { useState } from "react";
 import { useParams } from "react-router";
+import { toast } from "sonner";
 
 const ProjectDetails = () => {
   const { projectId, workspaceId } = useParams<{
@@ -27,9 +33,8 @@ const ProjectDetails = () => {
 
   const [isCreateTask, setIsCreateTask] = useState(false);
   const [isEditProject, setIsEditProject] = useState(false);
+  const [isJoinRequestsOpen, setIsJoinRequestsOpen] = useState(false);
   const [taskFilter, setTaskFilter] = useState<TaskStatus | "All">("All");
-
-  const { user } = useAuth();
 
   const { data, isLoading } = useProjectTasksQuery(projectId!) as {
     data: {
@@ -47,19 +52,48 @@ const ProjectDetails = () => {
   // Same details query the edit dialog uses — shared cache, one fetch.
   const { data: workspaceDetails } = useGetWorkspaceDetailsQuery(
     workspaceId || ""
-  ) as {
-    data?: {
-      members?: {
-        _id?: string;
-        user: { _id: string };
-        role: string;
-      }[];
-    };
-  };
-  const workspaceRole = workspaceDetails?.members?.find(
-    (m) => m.user._id === user?._id?.toString()
-  )?.role;
+  ) as { data?: Workspace | null };
+  const workspaceRole = useUserWorkspaceRole(workspaceDetails);
   const canManage = canManageProject(userProjectRole, workspaceRole);
+
+  // Permission Model v2 Phase 3 (Task 14): request-to-join.
+  // Approvers (project manager or ws admin/owner) see the pending queue.
+  const { data: joinRequestsData } = useGetJoinRequestsQuery(
+    projectId!,
+    canManage
+  ) as { data?: { requests?: unknown[]; count?: number } };
+  const pendingRequestCount = joinRequestsData?.count ?? 0;
+
+  // Joiners: a workspace member who is not (yet) a project member.
+  // Narrower than R6 on purpose: ws admins/owners approve via Edit-dialog self-service, so no join button for them.
+  // The button gates on ACTUAL membership (isJoiner), NOT on the join-request status: a member accepted
+  // via request and later removed via the Edit dialog keeps an old "approved" request record forever,
+  // and the backend accepts a fresh request from them (only a PENDING request blocks). Such users must
+  // see the rejoin affordance, so an "approved" status no longer hides the button — a pending request
+  // disables it as "Requested" instead.
+  // Accepted trade-off: a just-accepted user may briefly see the button until the project query
+  // refetches; a click in that window gets the backend 400 "already a member" toast — harmless,
+  // self-correcting.
+  const isJoiner = workspaceRole === "member" && userProjectRole === null;
+  const { data: myRequestData } = useMyJoinRequestStatusQuery(projectId!) as {
+    data?: { status?: "none" | "pending" | "approved" | "rejected" };
+  };
+  const myRequestStatus = myRequestData?.status ?? "none";
+  const { mutate: requestJoin, isPending: isRequestingJoin } =
+    useRequestJoinProjectMutation(projectId!);
+
+  const handleRequestJoin = () => {
+    requestJoin(undefined, {
+      onSuccess: () => {
+        toast.success("Join request sent — waiting for approval");
+      },
+      onError: (error: any) => {
+        toast.error(
+          error?.response?.data?.message || "Failed to send join request"
+        );
+      },
+    });
+  };
 
   if (isLoading) {
     return (
@@ -120,6 +154,34 @@ const ProjectDetails = () => {
             >
               <Pencil className="size-4 mr-2" />
               Edit
+            </Button>
+          )}
+
+          {canManage && (
+            <Button
+              variant="outline"
+              className="relative"
+              onClick={() => setIsJoinRequestsOpen(true)}
+              aria-label="Requests"
+            >
+              Requests
+              {pendingRequestCount > 0 && (
+                <span
+                  data-testid="requests-dot"
+                  aria-hidden="true"
+                  className="absolute -top-1 -right-1 size-2.5 rounded-full bg-red-500"
+                />
+              )}
+            </Button>
+          )}
+
+          {isJoiner && (
+            <Button
+              variant="outline"
+              onClick={handleRequestJoin}
+              disabled={myRequestStatus === "pending" || isRequestingJoin}
+            >
+              {myRequestStatus === "pending" ? "Requested" : "Request to join"}
             </Button>
           )}
         </div>
@@ -188,6 +250,14 @@ const ProjectDetails = () => {
           workspaceId={workspaceId}
           isOpen={isEditProject}
           onOpenChange={setIsEditProject}
+        />
+      )}
+
+      {canManage && (
+        <JoinRequestsDialog
+          projectId={projectId!}
+          isOpen={isJoinRequestsOpen}
+          onOpenChange={setIsJoinRequestsOpen}
         />
       )}
     </div>
