@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   canManageProject,
+  canManageWorkspace,
   canViewComments,
   getManageableProjects,
 } from '../permissions';
@@ -90,6 +91,25 @@ describe('canViewComments (Permission Model v2, Task 5 — mirror of BE)', () =>
   test('no roles at all cannot view comments', () => {
     expect(canViewComments(null, null)).toBe(false);
     expect(canViewComments(undefined, undefined)).toBe(false);
+  });
+});
+
+describe('canManageWorkspace (Permission Model v2 Phase 2, R2 — mirror of BE create-project gate)', () => {
+  test('workspace owner can create projects', () => {
+    expect(canManageWorkspace('owner')).toBe(true);
+  });
+
+  test('workspace admin can create projects', () => {
+    expect(canManageWorkspace('admin')).toBe(true);
+  });
+
+  test('plain workspace member cannot create projects', () => {
+    expect(canManageWorkspace('member')).toBe(false);
+  });
+
+  test('missing workspace role cannot create projects', () => {
+    expect(canManageWorkspace(null)).toBe(false);
+    expect(canManageWorkspace(undefined)).toBe(false);
   });
 });
 
