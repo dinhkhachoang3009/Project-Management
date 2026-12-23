@@ -6,6 +6,7 @@ import createApp from "../app.js";
 import Project from "../models/project.js";
 import Task from "../models/task.js";
 import User from "../models/user.js";
+import Workspace from "../models/workspace.js";
 import { startTestDb } from "./helpers/test-env.js";
 
 const app = createApp();
@@ -45,6 +46,18 @@ describe("getProjectTasks member populate selection (G2)", () => {
       expiresIn: "1d",
     });
 
+    // The board read is gated on workspace membership (fix wave C1), so the
+    // fixture needs a real workspace containing the requesting member.
+    const ws = await Workspace.create({
+      name: "G2 WS",
+      color: "#FF5733",
+      owner: owner._id,
+      members: [
+        { user: owner._id, role: "owner" },
+        { user: member._id, role: "member" },
+      ],
+    });
+
     const project = await Project.create({
       title: "G2 Project",
       description: "",
@@ -52,7 +65,7 @@ describe("getProjectTasks member populate selection (G2)", () => {
       startDate: new Date(),
       dueDate: new Date(),
       createdBy: owner._id,
-      workspace: new mongoose.Types.ObjectId(),
+      workspace: ws._id,
       members: [
         { user: owner._id, role: "manager" },
         { user: member._id, role: "contributor" },

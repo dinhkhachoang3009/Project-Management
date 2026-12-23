@@ -22,7 +22,7 @@ async function createUser(name, email) {
   });
 }
 
-describe("GET /tasks/:resourceId/activity (project membership enforcement)", () => {
+describe("GET /tasks/:resourceId/activity (workspace membership)", () => {
   let stopTestDb;
   let owner;
   let projectMember;
@@ -89,13 +89,13 @@ describe("GET /tasks/:resourceId/activity (project membership enforcement)", () 
     expect(res.body[0].user.email).toBe("act-member@test.local");
   });
 
-  test("non-member gets 403 and no activity rows", async () => {
+  test("non-workspace-member gets 403 and no activity rows", async () => {
     const res = await request(app)
       .get(`/api-v1/tasks/${task._id}/activity`)
       .set("Authorization", bearerFor(outsider));
     expect(res.status).toBe(403);
     expect(res.body).toEqual({
-      message: "You are not a member of this project",
+      message: "You are not a member of this workspace",
     });
   });
 

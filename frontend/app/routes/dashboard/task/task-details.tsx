@@ -17,9 +17,11 @@ import {
   useTaskByIdQuery,
   useWatchTaskMutation,
 } from "@/hooks/use-task";
-import { useUserProjectRole } from "@/hooks/use-project";
+import { useUserProjectRole, useUserWorkspaceRole } from "@/hooks/use-project";
+import { useGetWorkspaceDetailsQuery } from "@/hooks/use-workspace";
 import { useAuth } from "@/provider/auth-context";
-import type { Project, Task } from "@/types";
+import { canViewComments } from "@/lib/permissions";
+import type { Project, Task, Workspace } from "@/types";
 import { getTaskPriorityColor } from "@/lib";
 import { NoDataFound } from "@/components/no-data-found";
 import { cn } from "@/lib/utils";
@@ -30,7 +32,10 @@ import { toast } from "sonner";
 
 const TaskDetails = () => {
   const { user } = useAuth();
-  const { taskId } = useParams<{ taskId: string }>();
+  const { taskId, workspaceId } = useParams<{
+    taskId: string;
+    workspaceId: string;
+  }>();
 
   const { data, isLoading } = useTaskByIdQuery(taskId!) as {
     data: {
@@ -45,6 +50,16 @@ const TaskDetails = () => {
     useAchievedTaskMutation();
 
   const userRole = useUserProjectRole(data?.project);
+
+  // Permission Model v2 (Task 5): comments are gated — project
+  // managers/contributors always see them; a workspace admin/owner does too;
+  // a ws member not in the project gets 403 from the backend, so hide the
+  // section. Same details query the workspace pages use (shared cache).
+  const { data: workspaceDetails } = useGetWorkspaceDetailsQuery(
+    workspaceId || ""
+  ) as { data?: Workspace | null };
+  const workspaceRole = useUserWorkspaceRole(workspaceDetails);
+  const canComment = canViewComments(userRole, workspaceRole);
 
   if (isLoading) {
     return (
@@ -65,7 +80,10 @@ const TaskDetails = () => {
 
   const { task, project } = data;
 
-  const isReadOnly = userRole === "viewer";
+  // Fix wave C2: read-only for every observer persona — project viewers AND
+  // plain ws members / ws admins-owners not in the project (userRole null).
+  // Same predicate shape as canCreateTask in project-details.tsx.
+  const isReadOnly = !["manager", "contributor"].includes(userRole ?? "");
 
   const isUserWatching = task?.watchers?.some(
     (watcher) => watcher._id.toString() === user?._id?.toString()
@@ -205,7 +223,9 @@ const TaskDetails = () => {
             </CardContent>
           </Card>
 
-          <CommentSection taskId={task._id} />
+          {canComment && (
+            <CommentSection taskId={task._id} readOnly={isReadOnly} />
+          )}
 
           <TaskActivity resourceId={task._id} />
         </div>

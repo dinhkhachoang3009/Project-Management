@@ -22,7 +22,7 @@ async function createUser(name, email) {
   });
 }
 
-describe("GET /tasks/:taskId/comments (project membership enforcement)", () => {
+describe("GET /tasks/:taskId/comments (comment read visibility R4)", () => {
   let stopTestDb;
   let owner;
   let projectMember;
@@ -103,12 +103,14 @@ describe("GET /tasks/:taskId/comments (project membership enforcement)", () => {
     expect(res.status).toBe(403);
   });
 
-  test("non-member gets 403", async () => {
+  test("non-workspace-member gets 403", async () => {
     const res = await request(app)
       .get(`/api-v1/tasks/${task._id}/comments`)
       .set("Authorization", bearerFor(outsider));
     expect(res.status).toBe(403);
-    expect(res.body).toEqual({ message: "You are not a member of this project" });
+    expect(res.body).toEqual({
+      message: "You do not have permission to view comments",
+    });
   });
 
   test("unknown task returns 404", async () => {

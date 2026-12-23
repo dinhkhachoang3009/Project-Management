@@ -226,3 +226,88 @@ describe("project member validation (B3a)", () => {
     expect(mm.role).toBe("manager");
   });
 });
+
+describe("GET /projects/:projectId — any ws member can view (v2 Task 3)", () => {
+  let stopTestDb;
+  let bareOwner; // ws owner, NOT in the project
+  let bareAdmin; // ws admin, NOT in the project
+  let bareMember; // ws member, NOT in the project
+  let nonWsUser; // not a ws member
+  let workspace;
+  let project;
+
+  beforeAll(async () => {
+    const { uri, stop } = await startTestDb();
+    stopTestDb = stop;
+    await mongoose.connect(uri);
+
+    bareOwner = await createUser("V2 Details Owner", "v2-det-owner@test.local");
+    bareAdmin = await createUser("V2 Details Admin", "v2-det-admin@test.local");
+    bareMember = await createUser("V2 Details Member", "v2-det-member@test.local");
+    nonWsUser = await createUser("V2 Details Outsider", "v2-det-outsider@test.local");
+    const creator = await createUser("V2 Details Creator", "v2-det-creator@test.local");
+
+    workspace = await Workspace.create({
+      name: "V2 Details Workspace",
+      owner: bareOwner._id,
+      members: [
+        { user: bareOwner._id, role: "owner" },
+        { user: bareAdmin._id, role: "admin" },
+        { user: bareMember._id, role: "member" },
+        { user: creator._id, role: "member" },
+      ],
+    });
+
+    project = await Project.create({
+      title: "V2 Details Project",
+      workspace: workspace._id,
+      createdBy: creator._id,
+      // the creator is the ONLY project member; the ws owner/admin/member
+      // above are deliberately left out of this list
+      members: [{ user: creator._id, role: "manager" }],
+    });
+  });
+
+  afterAll(async () => {
+    await mongoose.disconnect();
+    await stopTestDb();
+  });
+
+  test("ws owner not in project → 200", async () => {
+    const res = await request(app)
+      .get(`/api-v1/projects/${project._id}`)
+      .set("Authorization", bearerFor(bareOwner));
+    expect(res.status).toBe(200);
+    expect(res.body.title).toBe("V2 Details Project");
+  });
+
+  test("ws admin not in project → 200", async () => {
+    const res = await request(app)
+      .get(`/api-v1/projects/${project._id}`)
+      .set("Authorization", bearerFor(bareAdmin));
+    expect(res.status).toBe(200);
+    expect(res.body.title).toBe("V2 Details Project");
+  });
+
+  test("ws member not in project → 200", async () => {
+    const res = await request(app)
+      .get(`/api-v1/projects/${project._id}`)
+      .set("Authorization", bearerFor(bareMember));
+    expect(res.status).toBe(200);
+    expect(res.body.title).toBe("V2 Details Project");
+  });
+
+  test("non-ws user → 403", async () => {
+    const res = await request(app)
+      .get(`/api-v1/projects/${project._id}`)
+      .set("Authorization", bearerFor(nonWsUser));
+    expect(res.status).toBe(403);
+  });
+
+  test("unknown project id → 404", async () => {
+    const res = await request(app)
+      .get(`/api-v1/projects/${new mongoose.Types.ObjectId().toString()}`)
+      .set("Authorization", bearerFor(bareOwner));
+    expect(res.status).toBe(404);
+  });
+});

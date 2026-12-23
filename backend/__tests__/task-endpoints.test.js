@@ -22,8 +22,10 @@ describe("task detail endpoints (H2c)", () => {
   let stopTestDb;
   let member;
   let nonMember;
+  let wsMemberOnly;
   let memberToken;
   let nonMemberToken;
+  let wsMemberOnlyToken;
   let wsId;
   let projectId;
   let taskId;
@@ -54,15 +56,25 @@ describe("task detail endpoints (H2c)", () => {
       password: await bcrypt.hash("KnownPass123", 10),
       isEmailVerified: true,
     });
+    wsMemberOnly = await User.create({
+      name: "Task WS Member",
+      email: "h2c-ws-member@test.local",
+      password: await bcrypt.hash("KnownPass123", 10),
+      isEmailVerified: true,
+    });
 
     memberToken = jwt.default.sign({ userId: member._id }, TEST_JWT_SECRET, { expiresIn: "1d" });
     nonMemberToken = jwt.default.sign({ userId: nonMember._id }, TEST_JWT_SECRET, { expiresIn: "1d" });
+    wsMemberOnlyToken = jwt.default.sign({ userId: wsMemberOnly._id }, TEST_JWT_SECRET, { expiresIn: "1d" });
 
     const workspace = await (await import("../models/workspace.js")).default.create({
       name: "H2C WS",
       color: "#FF5733",
       owner: member._id,
-      members: [{ user: member._id, role: "owner" }],
+      members: [
+        { user: member._id, role: "owner" },
+        { user: wsMemberOnly._id, role: "member" },
+      ],
     });
     wsId = workspace._id.toString();
 
@@ -86,12 +98,21 @@ describe("task detail endpoints (H2c)", () => {
     await stopTestDb();
   });
 
-  test("non-member GET /tasks/:id → 403 with the member message", async () => {
+  test("non-workspace-member GET /tasks/:id → 403", async () => {
     const res = await agent
       .get(`/api-v1/tasks/${taskId}`)
       .set("Authorization", `Bearer ${nonMemberToken}`);
     expect(res.status).toBe(403);
-    expect(res.body.message).toMatch(/not a member/i);
+    expect(res.body.message).toMatch(/not a member of this workspace/i);
+  });
+
+  test("ws member not in project GET /tasks/:id → 200 (D1)", async () => {
+    const res = await agent
+      .get(`/api-v1/tasks/${taskId}`)
+      .set("Authorization", `Bearer ${wsMemberOnlyToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.task._id).toBe(taskId);
+    expect(res.body.project.title).toBe("H2C Project");
   });
 
   test("member GET /tasks/:id → task + watchers empty + project populated", async () => {

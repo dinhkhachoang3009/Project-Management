@@ -19,8 +19,13 @@ const app = createApp();
 const agent = request(app);
 
 // Permission matrix (H2e): workspace role x project role against the
-// project/task/comment/assignment actions, pinning the CURRENT contracts:
-// - resolveTaskMember (comments/activity) = project-membership only
+// project/task/comment/assignment actions, pinning the contracts:
+// - task/activity/project-board reads = workspace membership only
+//   (D1, Task 4; board gate re-pinned by the Phase 1 fix wave — every ws
+//   role incl. viewer gets 200, outsiders get 403)
+// - comment reads = canViewComments (project manager/contributor OR ws
+//   admin/owner) — R4, Task 4
+// - comment writes = resolveTaskMember (project membership) — R4 write rule
 // - checkTaskPermission (task mutations incl. assignees) = project role
 // - project PUT/DELETE = project manager OR workspace owner/admin (D2)
 // If a cell disagrees with the code, STOP and ledger it — never loosen
@@ -56,11 +61,12 @@ const expectFor = (wsRole, projectRole) => {
     (inProject && projectRole === "manager") || wsLeader ? 200 : 403;
 
   return {
-    board: inProject ? 200 : 403,
+    board: wsRole ? 200 : 403,
     createTask: inProject && projectRole !== "viewer" ? 201 : 403,
     updateProject: manage,
     deleteProject: manage,
-    getComments: inProject ? 200 : 403,
+    getComments:
+      ["manager", "contributor"].includes(projectRole) || wsLeader ? 200 : 403,
     postComment: inProject ? 201 : 403,
     assignees:
       inProject && ["manager", "contributor"].includes(projectRole) ? 200 : 403,
@@ -230,5 +236,17 @@ describe("permission matrix (H2e)", () => {
         expect(failures).toEqual([]);
       }
     }
+  });
+
+  // Fix wave C1: a plain ws member with NO project role reads the project
+  // board — the endpoint returns a real tasks array, not just a status.
+  test("board returns the project's tasks array for a ws member without a project role", async () => {
+    const res = await agent
+      .get(`/api-v1/tasks/project/${projectId}`)
+      .set("Authorization", `Bearer ${tokens.get("ws member only")}`);
+
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.tasks)).toBe(true);
+    expect(res.body.tasks.some((t) => t._id.toString() === taskId)).toBe(true);
   });
 });

@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { canManageProject, getManageableProjects } from '../permissions';
+import {
+  canManageProject,
+  canViewComments,
+  getManageableProjects,
+} from '../permissions';
 
 describe('canManageProject (D2: project manager OR workspace owner/admin)', () => {
   test('project manager can manage', () => {
@@ -44,6 +48,48 @@ describe('canManageProject (D2: project manager OR workspace owner/admin)', () =
   test('workspace viewer cannot manage', () => {
     expect(canManageProject('manager', 'viewer')).toBe(true); // manager wins regardless
     expect(canManageProject(null, 'viewer')).toBe(false);
+  });
+});
+
+describe('canViewComments (Permission Model v2, Task 5 — mirror of BE)', () => {
+  test('project manager can view comments', () => {
+    expect(canViewComments('manager', 'member')).toBe(true);
+  });
+
+  test('project contributor can view comments', () => {
+    expect(canViewComments('contributor', null)).toBe(true);
+    expect(canViewComments('contributor', undefined)).toBe(true);
+  });
+
+  test('workspace admin can view comments without a project role', () => {
+    expect(canViewComments(null, 'admin')).toBe(true);
+    expect(canViewComments(undefined, 'admin')).toBe(true);
+    expect(canViewComments('viewer', 'admin')).toBe(true);
+  });
+
+  test('workspace owner can view comments without a project role', () => {
+    expect(canViewComments(null, 'owner')).toBe(true);
+    expect(canViewComments(undefined, 'owner')).toBe(true);
+    expect(canViewComments('viewer', 'owner')).toBe(true);
+  });
+
+  test('plain workspace member without a project role cannot view comments', () => {
+    expect(canViewComments(null, 'member')).toBe(false);
+    expect(canViewComments(undefined, 'member')).toBe(false);
+  });
+
+  test('workspace viewer without a project role cannot view comments', () => {
+    expect(canViewComments(null, 'viewer')).toBe(false);
+  });
+
+  test('project viewer alone cannot view comments', () => {
+    expect(canViewComments('viewer', 'member')).toBe(false);
+    expect(canViewComments('viewer', null)).toBe(false);
+  });
+
+  test('no roles at all cannot view comments', () => {
+    expect(canViewComments(null, null)).toBe(false);
+    expect(canViewComments(undefined, undefined)).toBe(false);
   });
 });
 

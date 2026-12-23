@@ -18,6 +18,18 @@ const { default: Project } = await import("../models/project.js");
 const app = createApp();
 const agent = request(app);
 
+async function createUser(name, email) {
+  return User.create({
+    name,
+    email,
+    password: "$2a$10$abcdefghijklmnopqrstuvC6UzMDM.HagdfAcvvC8nL",
+    isEmailVerified: true,
+  });
+}
+
+const bearerFor = (user) =>
+  `Bearer ${jwt.default.sign({ userId: user._id }, TEST_JWT_SECRET, { expiresIn: "1d" })}`;
+
 describe("workspace create/edit/list (H2d)", () => {
   let stopTestDb;
   let member;
@@ -117,7 +129,7 @@ describe("workspace create/edit/list (H2d)", () => {
     expect(fresh.name).toBe("Not Yours");
   });
 
-  test("GET /workspaces/:id/projects flags member-scoped projects", async () => {
+  test("GET /workspaces/:id/projects returns workspace-scoped projects", async () => {
     const ws = await Workspace.findOne({ name: "H2D Renamed" });
     const res = await agent
       .get(`/api-v1/workspaces/${ws._id}/projects`)
@@ -125,5 +137,79 @@ describe("workspace create/edit/list (H2d)", () => {
     expect(res.status).toBe(200);
     expect(res.body.workspace._id).toBe(String(ws._id));
     expect(Array.isArray(res.body.projects)).toBe(true);
+  });
+});
+
+describe("GET /workspaces/:id/projects — workspace-wide visibility (v2 Task 2)", () => {
+  let stopTestDb;
+  let owner;
+  let plainWsMember; // ws member in NO project
+  let nonWsUser; // not a workspace member
+  let workspace;
+  let projectA;
+  let projectB;
+
+  beforeAll(async () => {
+    const { uri, stop } = await startTestDb();
+    stopTestDb = stop;
+    await mongoose.connect(uri);
+
+    owner = await createUser("V2 WS Projects Owner", "v2-wsp-owner@test.local");
+    plainWsMember = await createUser("V2 WS Projects Member", "v2-wsp-member@test.local");
+    nonWsUser = await createUser("V2 WS Projects Outsider", "v2-wsp-outsider@test.local");
+
+    workspace = await Workspace.create({
+      name: "V2 WS Projects Workspace",
+      color: "#33C1FF",
+      owner: owner._id,
+      members: [
+        { user: owner._id, role: "owner" },
+        { user: plainWsMember._id, role: "member" },
+      ],
+    });
+
+    projectA = await Project.create({
+      title: "V2 WS Projects A",
+      workspace: workspace._id,
+      createdBy: owner._id,
+      members: [{ user: owner._id, role: "manager" }],
+    });
+    projectB = await Project.create({
+      title: "V2 WS Projects B",
+      workspace: workspace._id,
+      createdBy: owner._id,
+      members: [{ user: owner._id, role: "manager" }],
+    });
+    await Project.create({
+      title: "V2 WS Projects Archived",
+      workspace: workspace._id,
+      createdBy: owner._id,
+      members: [{ user: owner._id, role: "manager" }],
+      isArchived: true,
+    });
+  });
+
+  afterAll(async () => {
+    await mongoose.disconnect();
+    await stopTestDb();
+  });
+
+  test("ws member in NO project receives ALL non-archived projects → 200", async () => {
+    const res = await request(app)
+      .get(`/api-v1/workspaces/${workspace._id}/projects`)
+      .set("Authorization", bearerFor(plainWsMember));
+
+    expect(res.status).toBe(200);
+    const titles = res.body.projects.map((p) => p.title).sort();
+    expect(titles).toEqual(["V2 WS Projects A", "V2 WS Projects B"]);
+  });
+
+  test("non-ws user → 404", async () => {
+    const res = await request(app)
+      .get(`/api-v1/workspaces/${workspace._id}/projects`)
+      .set("Authorization", bearerFor(nonWsUser));
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ message: "Workspace not found" });
   });
 });
