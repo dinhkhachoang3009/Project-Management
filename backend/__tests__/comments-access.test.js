@@ -96,11 +96,16 @@ describe("GET /tasks/:taskId/comments (comment read visibility R4)", () => {
     expect(res.body[0].text).toBe("first comment");
   });
 
-  test("workspace member outside the project gets 403", async () => {
+  test("workspace member outside the project gets 403 with the unified message", async () => {
     const res = await request(app)
       .get(`/api-v1/tasks/${task._id}/comments`)
       .set("Authorization", bearerFor(workspaceMemberOnly));
     expect(res.status).toBe(403);
+    // Task 10: pinned to the exact unified R4 denial message returned by
+    // getCommentsByTaskId (same as the newer comment-visibility rows)
+    expect(res.body).toEqual({
+      message: "You do not have permission to view comments",
+    });
   });
 
   test("non-workspace-member gets 403", async () => {

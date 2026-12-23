@@ -72,17 +72,37 @@ describe("Workspace invite links (token-gated join, D3)", () => {
     const res = await request(app)
       .post(`/api-v1/workspaces/${workspace._id}/invite-link`)
       .set("Authorization", bearerFor(owner))
-      .send({ role: "member" });
+      .send({});
     expect(res.status).toBe(200);
     expect(res.body.link).toContain("/workspace-invite/");
     expect(res.body.link).toContain("tk=");
   });
 
-  test("renaming default: viewer role is honored in the generated link", async () => {
+  test("invite-link body carrying role:'viewer' → 400 (role merge: schema is strict, no role in the body)", async () => {
     const res = await request(app)
       .post(`/api-v1/workspaces/${workspace._id}/invite-link`)
       .set("Authorization", bearerFor(owner))
       .send({ role: "viewer", regenerate: true });
+    expect(res.status).toBe(400);
+    // pin that the rejection comes from the strict schema, not the controller
+    expect(res.body.message).toContain("Unrecognized key");
+  });
+
+  test("invite-link body carrying workspaceId → 400 (schema is strict; the id belongs in the URL)", async () => {
+    const res = await request(app)
+      .post(`/api-v1/workspaces/${workspace._id}/invite-link`)
+      .set("Authorization", bearerFor(owner))
+      .send({ workspaceId: String(workspace._id) });
+    expect(res.status).toBe(400);
+    // pin that the rejection comes from the strict schema, not the controller
+    expect(res.body.message).toContain("Unrecognized key");
+  });
+
+  test("a clean invite link joins the user as plain 'member' (role merge)", async () => {
+    const res = await request(app)
+      .post(`/api-v1/workspaces/${workspace._id}/invite-link`)
+      .set("Authorization", bearerFor(owner))
+      .send({ regenerate: true });
     expect(res.status).toBe(200);
 
     const joined = await request(app)
@@ -95,7 +115,7 @@ describe("Workspace invite links (token-gated join, D3)", () => {
     const row = ws.members.find(
       (m) => String(m.user) === String(joinerA._id),
     );
-    expect(row.role).toBe("viewer");
+    expect(row.role).toBe("member");
   });
 
   test("link role 'admin' is rejected (anyone-with-the-link must not mint admins)", async () => {
@@ -124,16 +144,16 @@ describe("Workspace invite links (token-gated join, D3)", () => {
     const res = await request(app)
       .post(`/api-v1/workspaces/${workspace._id}/invite-link`)
       .set("Authorization", bearerFor(plainMember))
-      .send({ role: "member" });
+      .send({});
     expect(res.status).toBe(403);
   });
 
   test("the same link token joins a second user (multi-use)", async () => {
-    // joinerA already used it above via the viewer test; generate one and use twice
+    // joinerA already used a link above; generate one and use twice
     const gen = await request(app)
       .post(`/api-v1/workspaces/${workspace._id}/invite-link`)
       .set("Authorization", bearerFor(owner))
-      .send({ role: "member" });
+      .send({});
     const tk = new URL(gen.body.link).searchParams.get("tk");
 
     const first = await request(app)
@@ -185,7 +205,7 @@ describe("Workspace invite links (token-gated join, D3)", () => {
     const gen = await request(app)
       .post(`/api-v1/workspaces/${workspace._id}/invite-link`)
       .set("Authorization", bearerFor(owner))
-      .send({ role: "member" });
+      .send({});
     const tk = new URL(gen.body.link).searchParams.get("tk");
 
     // force the doc's expiry into the past (JWT itself is still 7d-valid)
@@ -266,11 +286,58 @@ describe("Workspace invite links (token-gated join, D3)", () => {
     ).toBeNull();
   });
 
+  test("email invite (invite-member) with role:'viewer' → 400 (role merge)", async () => {
+    const res = await request(app)
+      .post(`/api-v1/workspaces/${workspace._id}/invite-member`)
+      .set("Authorization", bearerFor(owner))
+      .send({ email: "viewer-invite-target@test.local", role: "viewer" });
+    expect(res.status).toBe(400);
+    // pin that the rejection comes from the zod enum, not the controller's
+    // User-not-found path (no such user exists here)
+    expect(res.body.message).toMatch(/Invalid enum value/);
+  });
+
+  test("legacy viewer invite token is accepted as plain 'member' (role merge)", async () => {
+    const legacyJoiner = await createUser(
+      "Legacy Joiner",
+      "legacy-joiner@test.local",
+    );
+    const token = jwt.sign(
+      { user: legacyJoiner._id, workspaceId: workspace._id, role: "viewer" },
+      TEST_JWT_SECRET,
+      { expiresIn: "7d" },
+    );
+    // pre-upgrade stale row: the model enum no longer admits 'viewer', so
+    // simulate it with a collection-level insert (bypasses validation)
+    await WorkspaceInvite.collection.insertOne({
+      user: legacyJoiner._id,
+      workspaceId: workspace._id,
+      token,
+      type: "email",
+      role: "viewer",
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const res = await request(app)
+      .post("/api-v1/workspaces/accept-invite-token")
+      .set("Authorization", bearerFor(legacyJoiner))
+      .send({ token });
+    expect(res.status).toBe(200);
+
+    const ws = await Workspace.findById(workspace._id).lean();
+    const row = ws.members.find(
+      (m) => String(m.user) === String(legacyJoiner._id),
+    );
+    expect(row.role).toBe("member");
+  });
+
   test("already-member cannot consume an invite link again", async () => {
     const gen = await request(app)
       .post(`/api-v1/workspaces/${workspace._id}/invite-link`)
       .set("Authorization", bearerFor(owner))
-      .send({ role: "member" });
+      .send({});
     const tk = new URL(gen.body.link).searchParams.get("tk");
 
     const res = await request(app)

@@ -34,6 +34,7 @@ const createBody = (members) => ({
 describe("project member validation (B3a)", () => {
   let stopTestDb;
   let owner;
+  let wsAdmin;
   let wsMember;
   let outsider;
   let workspace;
@@ -44,6 +45,7 @@ describe("project member validation (B3a)", () => {
     await mongoose.connect(uri);
 
     owner = await createUser("B3a Owner", "b3a-owner@test.local");
+    wsAdmin = await createUser("B3a Admin", "b3a-admin@test.local");
     wsMember = await createUser("B3a Member", "b3a-member@test.local");
     outsider = await createUser("B3a Outsider", "b3a-outsider@test.local");
 
@@ -52,6 +54,7 @@ describe("project member validation (B3a)", () => {
       owner: owner._id,
       members: [
         { user: owner._id, role: "owner" },
+        { user: wsAdmin._id, role: "admin" },
         { user: wsMember._id, role: "member" },
       ],
     });
@@ -74,6 +77,18 @@ describe("project member validation (B3a)", () => {
     expect(res.status).toBe(400);
     expect(res.body).toEqual({
       message: "All project members must be members of this workspace",
+    });
+    expect(await Project.countDocuments({ workspace: workspace._id })).toBe(0);
+  });
+
+  test("create: plain workspace member → 403 (admin/owner only, v2 Task 7)", async () => {
+    const res = await request(app)
+      .post(`/api-v1/projects/${workspace._id}/create-project`)
+      .set("Authorization", bearerFor(wsMember))
+      .send(createBody());
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({
+      message: "Only workspace admins can create projects",
     });
     expect(await Project.countDocuments({ workspace: workspace._id })).toBe(0);
   });
@@ -119,6 +134,45 @@ describe("project member validation (B3a)", () => {
     expect(res.body).toEqual({
       message: "A project must have at least one manager",
     });
+  });
+
+  test("create: workspace admin (not the owner) → 201, auto-added as manager (v2 Task 7)", async () => {
+    const res = await request(app)
+      .post(`/api-v1/projects/${workspace._id}/create-project`)
+      .set("Authorization", bearerFor(wsAdmin))
+      .send(createBody());
+    expect(res.status).toBe(201);
+    const am = res.body.members.find((m) => m.user === wsAdmin._id.toString());
+    expect(am.role).toBe("manager");
+  });
+
+  test("create: admin supplies a list that already has a manager → 201, admin stays out (v2 Task 7)", async () => {
+    const res = await request(app)
+      .post(`/api-v1/projects/${workspace._id}/create-project`)
+      .set("Authorization", bearerFor(wsAdmin))
+      .send(createBody([{ user: wsMember._id.toString(), role: "manager" }]));
+    expect(res.status).toBe(201);
+    // the list already carries its own manager → the creating admin is NOT
+    // force-added to the project
+    expect(
+      res.body.members.find((m) => m.user === wsAdmin._id.toString())
+    ).toBeUndefined();
+    const mm = res.body.members.find((m) => m.user === wsMember._id.toString());
+    expect(mm.role).toBe("manager");
+  });
+
+  test("create: admin supplies a list without any manager → admin auto-added as manager (v2 Task 7)", async () => {
+    const res = await request(app)
+      .post(`/api-v1/projects/${workspace._id}/create-project`)
+      .set("Authorization", bearerFor(wsAdmin))
+      .send(
+        createBody([{ user: wsMember._id.toString(), role: "contributor" }])
+      );
+    expect(res.status).toBe(201);
+    const cm = res.body.members.find((m) => m.user === wsMember._id.toString());
+    expect(cm.role).toBe("contributor");
+    const am = res.body.members.find((m) => m.user === wsAdmin._id.toString());
+    expect(am.role).toBe("manager");
   });
 
   test("update: replacing members with only contributors → 400", async () => {

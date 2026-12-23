@@ -146,8 +146,9 @@ describe("GET /workspaces/:id/projects — workspace-wide visibility (v2 Task 2)
   let plainWsMember; // ws member in NO project
   let nonWsUser; // not a workspace member
   let workspace;
-  let projectA;
-  let projectB;
+  // Task 10: removed the dead `projectA`/`projectB` stores — unused vars left
+  // from Phase 1, removed in the Phase-2 final sweep — the creates below only
+  // need to exist as docs.
 
   beforeAll(async () => {
     const { uri, stop } = await startTestDb();
@@ -168,13 +169,13 @@ describe("GET /workspaces/:id/projects — workspace-wide visibility (v2 Task 2)
       ],
     });
 
-    projectA = await Project.create({
+    await Project.create({
       title: "V2 WS Projects A",
       workspace: workspace._id,
       createdBy: owner._id,
       members: [{ user: owner._id, role: "manager" }],
     });
-    projectB = await Project.create({
+    await Project.create({
       title: "V2 WS Projects B",
       workspace: workspace._id,
       createdBy: owner._id,

@@ -22,7 +22,7 @@ const agent = request(app);
 // project/task/comment/assignment actions, pinning the contracts:
 // - task/activity/project-board reads = workspace membership only
 //   (D1, Task 4; board gate re-pinned by the Phase 1 fix wave — every ws
-//   role incl. viewer gets 200, outsiders get 403)
+//   role gets 200, outsiders get 403)
 // - comment reads = canViewComments (project manager/contributor OR ws
 //   admin/owner) — R4, Task 4
 // - comment writes = resolveTaskMember (project membership) — R4 write rule
@@ -30,27 +30,48 @@ const agent = request(app);
 // - project PUT/DELETE = project manager OR workspace owner/admin (D2)
 // If a cell disagrees with the code, STOP and ledger it — never loosen
 // the test to make it pass.
+//
+// ORPHAN cells (Task 10): the two [null, manager] and [null, contributor]
+// cells model a project member whose user is NOT in workspace.members —
+// stale/pre-v2 data only (no endpoint removes a ws member today, so this
+// state is unreachable through the API; it simulates legacy rows or direct
+// DB edits). Pinned to the actual code behavior:
+// - ws-gated reads (project board, task detail, activity, project details)
+//   → 403 — ws membership is the only read gate (task-controller
+//   getProjectTasks/getTaskById; project-controller getProjectDetails)
+// - project-gated writes → 201/200 — createTask's inline project-membership
+//   gate and postComment's resolveTaskMember (project membership only) and
+//   assignees through checkTaskPermission (project role only), so an
+//   orphaned manager or contributor still writes (libs/permissions.js)
+// - comment reads → 200 — canViewComments accepts a manager/contributor
+//   projectRole regardless of wsRole, so orphans keep read+write on
+//   comments (same project-gated asymmetry as the writes)
+// - project PUT/DELETE → manager 200 / contributor 403 — the D2 rule
+//   (resolveProjectLifecycleRole: project manager OR ws owner/admin)
+//
+// KNOWN RESIDUAL (R7, accepted, no migration): pre-reseed stale rows still
+// holding project role "viewer" can create tasks (the dead viewer guard was
+// removed in Task 6), while comments fail closed for those same rows. The
+// Task 15 reseed dissolves these rows.
 
-// combos: [label, wsRole|null, projectRole|null] — full grid:
-// 4 ws roles x 3 project roles + 4 ws-only + 1 outsider
+// combos: [label, wsRole|null, projectRole|null] — full 12-cell grid:
+// ws roles [owner, admin, member, null] x project roles [manager,
+// contributor, null] ("viewer" was removed from both role sets in
+// Permission Model v2 Phase 2; the two null-ws project-member cells are
+// the ORPHAN cells described above)
 const COMBOS = [
   ["outsider", null, null],
   ["ws owner only", "owner", null],
   ["ws admin only", "admin", null],
   ["ws member only", "member", null],
-  ["ws viewer only", "viewer", null],
+  ["orphan project manager", null, "manager"],
+  ["orphan project contributor", null, "contributor"],
   ["ws owner + project manager", "owner", "manager"],
   ["ws owner + project contributor", "owner", "contributor"],
-  ["ws owner + project viewer", "owner", "viewer"],
   ["ws admin + project manager", "admin", "manager"],
   ["ws admin + project contributor", "admin", "contributor"],
-  ["ws admin + project viewer", "admin", "viewer"],
   ["ws member + project manager", "member", "manager"],
   ["ws member + project contributor", "member", "contributor"],
-  ["ws member + project viewer", "member", "viewer"],
-  ["ws viewer + project manager", "viewer", "manager"],
-  ["ws viewer + project contributor", "viewer", "contributor"],
-  ["ws viewer + project viewer", "viewer", "viewer"],
 ];
 
 const expectFor = (wsRole, projectRole) => {
@@ -62,7 +83,7 @@ const expectFor = (wsRole, projectRole) => {
 
   return {
     board: wsRole ? 200 : 403,
-    createTask: inProject && projectRole !== "viewer" ? 201 : 403,
+    createTask: inProject ? 201 : 403,
     updateProject: manage,
     deleteProject: manage,
     getComments:
@@ -126,26 +147,21 @@ describe("permission matrix (H2e)", () => {
     });
     taskId = task._id.toString();
 
-    const wsRoles = { owner: "owner", admin: "admin", member: "member", viewer: "viewer" };
+    const wsRoles = { owner: "owner", admin: "admin", member: "member" };
 
     for (const label of [
       "outsider",
       "ws owner only",
       "ws admin only",
       "ws member only",
-      "ws viewer only",
+      "orphan project manager",
+      "orphan project contributor",
       "ws owner + project manager",
       "ws owner + project contributor",
-      "ws owner + project viewer",
       "ws admin + project manager",
       "ws admin + project contributor",
-      "ws admin + project viewer",
       "ws member + project manager",
       "ws member + project contributor",
-      "ws member + project viewer",
-      "ws viewer + project manager",
-      "ws viewer + project contributor",
-      "ws viewer + project viewer",
     ]) {
       const slug = label.replace(/[^a-z]+/gi, "-");
       const u = await createUser(`M ${slug}`, `mat-${slug}@test.local`);
@@ -153,7 +169,7 @@ describe("permission matrix (H2e)", () => {
       ids.set(label, u._id);
 
       // ws role (from "ws <role>")
-      const wsRole = label.match(/ws (owner|admin|member|viewer)/)?.[1];
+      const wsRole = label.match(/ws (owner|admin|member)/)?.[1];
       if (wsRole) {
         await Workspace.findByIdAndUpdate(wsId, {
           $push: { members: { user: u._id, role: wsRoles[wsRole] } },
@@ -161,7 +177,7 @@ describe("permission matrix (H2e)", () => {
       }
 
       // project role (from "project <role>")
-      const projectRole = label.match(/project (manager|contributor|viewer)/)?.[1];
+      const projectRole = label.match(/project (manager|contributor)/)?.[1];
       if (projectRole) {
         await Project.findByIdAndUpdate(projectId, {
           $push: { members: { user: u._id, role: projectRole } },
@@ -216,7 +232,7 @@ describe("permission matrix (H2e)", () => {
 
   test("every ws-role x project-role combination answers the pinned status", async () => {
     for (const [label, wsRole] of COMBOS) {
-      const projectRole = label.match(/project (manager|contributor|viewer)/)?.[1] || null;
+      const projectRole = label.match(/project (manager|contributor)/)?.[1] || null;
       const expected = expectFor(wsRole, projectRole);
       const token = tokens.get(label);
 

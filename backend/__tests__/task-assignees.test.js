@@ -28,7 +28,7 @@ describe("task assignee validation (B3b, D4 = project members only)", () => {
   let stopTestDb;
   let manager;
   let contributor;
-  let viewer;
+  let contributorB;
   let outsider;
   let workspace;
   let project;
@@ -41,7 +41,10 @@ describe("task assignee validation (B3b, D4 = project members only)", () => {
 
     manager = await createUser("B3b Manager", "b3b-manager@test.local");
     contributor = await createUser("B3b Contributor", "b3b-contrib@test.local");
-    viewer = await createUser("B3b Viewer", "b3b-viewer@test.local");
+    contributorB = await createUser(
+      "B3b Contributor B",
+      "b3b-contrib-b@test.local",
+    );
     outsider = await createUser("B3b Outsider", "b3b-outsider@test.local");
 
     workspace = await Workspace.create({
@@ -50,7 +53,7 @@ describe("task assignee validation (B3b, D4 = project members only)", () => {
       members: [
         { user: manager._id, role: "owner" },
         { user: contributor._id, role: "member" },
-        { user: viewer._id, role: "member" },
+        { user: contributorB._id, role: "member" },
         { user: outsider._id, role: "member" },
       ],
     });
@@ -62,7 +65,7 @@ describe("task assignee validation (B3b, D4 = project members only)", () => {
       members: [
         { user: manager._id, role: "manager" },
         { user: contributor._id, role: "contributor" },
-        { user: viewer._id, role: "viewer" },
+        { user: contributorB._id, role: "contributor" },
       ],
     });
 
@@ -116,13 +119,13 @@ describe("task assignee validation (B3b, D4 = project members only)", () => {
     });
   });
 
-  test("create: viewer may be assigned (D4: any project role)", async () => {
+  test("create: non-manager project member (contributor) may be assigned (D4)", async () => {
     const res = await request(app)
       .post(`/api-v1/tasks/${project._id}`)
       .set("Authorization", bearerFor(manager))
-      .send({ title: "Viewer Assignee", assignees: [viewer._id.toString()] });
+      .send({ title: "Contributor Assignee", assignees: [contributorB._id.toString()] });
     expect(res.status).toBe(201);
-    expect(res.body.assignees.map(String)).toContain(viewer._id.toString());
+    expect(res.body.assignees.map(String)).toContain(contributorB._id.toString());
   });
 
   test("update: outsider assignee → 400, assignees unchanged", async () => {

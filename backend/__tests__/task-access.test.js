@@ -102,6 +102,34 @@ describe("resolveTaskAccess (Permission Model v2, Task 1)", () => {
     expect(res.error).toBe("Project not found");
   });
 
+  // Task 10: the third 404 branch — the project doc exists but its
+  // workspace ref dangles (workspace deleted / never persisted, e.g. stale
+  // pre-upgrade data). resolveTaskAccess must fail closed with
+  // "Workspace not found" before any ws/project membership check.
+  test("workspace gone (project still references it) → 404, no roles", async () => {
+    const danglingWsProject = await Project.create({
+      title: "Dangling Workspace Project",
+      // never persisted as a Workspace — simulates stale data whose ws doc
+      // was removed
+      workspace: new mongoose.Types.ObjectId(),
+      createdBy: owner._id,
+      members: [{ user: owner._id, role: "manager" }],
+    });
+    const danglingWsTask = await Task.create({
+      title: "Dangling Workspace Task",
+      project: danglingWsProject._id,
+      createdBy: owner._id,
+    });
+
+    const res = await resolveTaskAccess(danglingWsTask._id, owner._id);
+    expect(res.status).toBe(404);
+    expect(res.error).toBe("Workspace not found");
+    expect(res.task).toBeUndefined();
+    expect(res.project).toBeUndefined();
+    expect(res.wsRole).toBeUndefined();
+    expect(res.projectRole).toBeUndefined();
+  });
+
   test("ws member not in project → wsRole 'member', projectRole null, no error", async () => {
     const res = await resolveTaskAccess(task._id, wsMember._id);
     expect(res.error).toBeNull();
@@ -154,10 +182,11 @@ describe("canViewComments (Permission Model v2, Task 1)", () => {
 
   test("plain workspace member without project role → false", () => {
     expect(canViewComments(null, "member")).toBe(false);
+    // legacy viewer wsRole input (stale pre-v2 DB row) — fail-closed
     expect(canViewComments(null, "viewer")).toBe(false);
   });
 
-  test("project viewer without workspace privilege → false", () => {
+  test("legacy viewer projectRole input without workspace privilege → false (fail-closed)", () => {
     expect(canViewComments("viewer", "member")).toBe(false);
   });
 
