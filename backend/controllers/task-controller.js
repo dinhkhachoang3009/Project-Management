@@ -7,8 +7,7 @@ import { recordActivity } from "../libs/index.js";
 import { resolveTaskAccess, resolveTaskMember } from "../libs/permissions.js";
 
 // B3b (D4): assignees must be existing users who are members of the task's
-// project — any project role (incl. viewer). Invalid ids → 400 before any
-// mutation.
+// project — manager or contributor. Invalid ids → 400 before any mutation.
 const validateTaskAssignees = async (assignees, project) => {
   const ids = [...new Set(assignees.map((a) => a?.toString()).filter(Boolean))];
   if (ids.length === 0) return { error: null, status: null };
@@ -68,12 +67,6 @@ const createTask = async (req, res) => {
     if (!userRole) {
       return res.status(403).json({
         message: "You are not a member of this project",
-      });
-    }
-
-    if (userRole === "viewer") {
-      return res.status(403).json({
-        message: "Viewers cannot create tasks",
       });
     }
 

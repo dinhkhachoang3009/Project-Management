@@ -7,8 +7,9 @@ import User from "../models/user.js";
 import { recordActivity } from "../libs/index.js";
 
 // B3a: every supplied member must be an existing user AND a workspace
-// member, and the final list must keep at least one manager (the creator is
-// auto-added as manager before this runs on create).
+// member, and the final list must keep at least one manager (on create the
+// creator is auto-added as manager only when the supplied list has none —
+// v2 Task 7).
 const validateProjectMembers = async (projectMembers, workspaceId) => {
   const userIds = [
     ...new Set(projectMembers.map((m) => m.user.toString())),
@@ -88,9 +89,11 @@ const createProject = async (req, res) => {
       });
     }
 
-    if (userWorkspaceRole === "viewer") {
+    // v2 Task 7 (R2): creating a project is an owner/admin action. The
+    // workspace "viewer" role no longer exists; plain members get 403.
+    if (!["owner", "admin"].includes(userWorkspaceRole)) {
       return res.status(403).json({
-        message: "Viewers cannot create projects",
+        message: "Only workspace admins can create projects",
       });
     }
 
@@ -103,7 +106,12 @@ const createProject = async (req, res) => {
         m.user === currentUserId ||
         (m.user && m.user.toString() === currentUserId)
     );
-    if (!isCurrentUserInMembers) {
+    // v2 Task 7: auto-add the creator as manager only when they are not
+    // listed AND the supplied members contain no manager — a list that
+    // already carries its own manager stands as-is, so the creating admin
+    // stays out of the project.
+    const hasSuppliedManager = projectMembers.some((m) => m.role === "manager");
+    if (!isCurrentUserInMembers && !hasSuppliedManager) {
       projectMembers.push({ user: req.user._id, role: "manager" });
     }
 

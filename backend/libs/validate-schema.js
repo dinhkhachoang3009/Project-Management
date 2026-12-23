@@ -49,20 +49,26 @@ const workspaceSchema = z.object({
   description: z.string().optional(),
 });
 
+// Permission Model v2 role merge: "viewer" is gone — email invites are
+// admin/member only.
 const inviteMemberSchema = z.object({
   email: z.string().email(),
-  role: z.enum(["admin", "member", "viewer"]),
+  role: z.enum(["admin", "member"]),
 });
 
 const tokenSchema = z.object({
   token: z.string().min(1, "Token is required"),
 });
 
-const inviteLinkSchema = z.object({
-  // link joiners must never be able to mint themselves an admin
-  role: z.enum(["member", "viewer"]).optional(),
-  regenerate: z.boolean().optional(),
-});
+// Link joiners are always plain "member": the role field is gone
+// (Permission Model v2 role merge). .strict() pins that contract — any body
+// carrying a role (e.g. { role: "viewer" }) is rejected with 400 instead of
+// being silently stripped by zod's default key filtering.
+const inviteLinkSchema = z
+  .object({
+    regenerate: z.boolean().optional(),
+  })
+  .strict();
 
 const projectSchema = z.object({
   title: z.string().min(3, "Title must be at least 3 characters"),
@@ -74,12 +80,22 @@ const projectSchema = z.object({
     .array(
       z.object({
         user: z.string(),
-        role: z.enum(["manager", "contributor", "viewer"]),
+        role: z.enum(["manager", "contributor"]),
       })
     )
     .optional(),
   tags: z.string().optional(),
 });
+
+// R6 (v2 Phase 3): resolving a project join request accepts or rejects it —
+// the action enum is the whole body contract. .strict() matches the
+// Phase-2 inviteLinkSchema precedent: extra body keys are rejected with 400
+// instead of being silently stripped.
+const joinRequestActionSchema = z
+  .object({
+    action: z.enum(["accept", "reject"]),
+  })
+  .strict();
 
 export {
   registerSchema,
@@ -93,4 +109,5 @@ export {
   inviteLinkSchema,
   tokenSchema,
   projectSchema,
+  joinRequestActionSchema,
 };

@@ -223,7 +223,6 @@ const inviteUserToWorkspace = async (req, res) => {
 const createInviteLink = async (req, res) => {
   try {
     const { workspaceId } = req.params;
-    const role = req.body?.role || "member";
 
     const workspace = await Workspace.findById(workspaceId);
 
@@ -245,6 +244,10 @@ const createInviteLink = async (req, res) => {
     }
 
     const regenerate = req.body?.regenerate === true;
+
+    // link joiners are always plain members — the strict invite-link schema
+    // guarantees no role can arrive in the body (Permission Model v2)
+    const role = "member";
 
     // idempotent: re-opening the dialog must not silently revoke a link the
     // admin may already have shared — regeneration is explicit
@@ -577,7 +580,9 @@ const acceptInviteByToken = async (req, res) => {
 
     workspace.members.push({
       user: targetUserId,
-      role: decoded.role || "member",
+      // legacy invite tokens minted before the role merge may carry
+      // role "viewer" — downgrade those to plain "member"
+      role: ["admin", "member"].includes(decoded.role) ? decoded.role : "member",
       joinedAt: new Date(),
     });
 
