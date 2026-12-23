@@ -6,7 +6,8 @@ import { InviteMemberDialog } from "@/components/workspace/invite-member";
 import { ProjectList } from "@/components/workspace/project-list";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { useGetWorkspaceQuery } from "@/hooks/use-workspace";
-import { useAuth } from "@/provider/auth-context";
+import { useUserWorkspaceRole } from "@/hooks/use-project";
+import { canManageWorkspace } from "@/lib/permissions";
 import type { Project, Workspace } from "@/types";
 import { useState } from "react";
 import { useParams } from "react-router";
@@ -16,7 +17,6 @@ const WorkspaceDetails = () => {
   const [isCreateProject, setIsCreateProject] = useState(false);
   const [isInviteMember, setIsInviteMember] = useState(false);
   const [isEditWorkspace, setIsEditWorkspace] = useState(false);
-  const { user } = useAuth();
 
   if (!workspaceId) {
     return (
@@ -35,15 +35,12 @@ const WorkspaceDetails = () => {
     isLoading: boolean;
   };
 
-  // C1: workspace edit is admin/owner-gated (backend PUT /workspaces/:id)
-  const currentUserRole = data?.workspace?.members?.find(
-    (member) =>
-      (typeof member.user === "string"
-        ? member.user
-        : member.user._id) === user?._id?.toString()
-  )?.role;
-  const canEditWorkspace =
-    currentUserRole === "owner" || currentUserRole === "admin";
+  // C1: workspace edit is admin/owner-gated (backend PUT /workspaces/:id);
+  // R2 (Permission Model v2 Phase 2): create project is admin/owner-gated too
+  // (backend POST /projects/:id/create-project), so a plain member sees no
+  // Create Project trigger at all.
+  const workspaceRole = useUserWorkspaceRole(data?.workspace ?? null);
+  const canEditWorkspace = canManageWorkspace(workspaceRole);
 
   if (isLoading) {
     return (
@@ -67,12 +64,14 @@ const WorkspaceDetails = () => {
         onInviteMember={() => setIsInviteMember(true)}
         canEditWorkspace={canEditWorkspace}
         onEditWorkspace={() => setIsEditWorkspace(true)}
+        canCreateProject={canEditWorkspace}
       />
 
       <ProjectList
         workspaceId={workspaceId}
         projects={data.projects}
         onCreateProject={() => setIsCreateProject(true)}
+        canCreateProject={canEditWorkspace}
       />
 
       <CreateProjectDialog

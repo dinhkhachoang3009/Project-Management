@@ -22,6 +22,13 @@ export const canViewComments = (
   ["manager", "contributor"].includes(projectRole ?? "") ||
   ["admin", "owner"].includes(workspaceRole ?? "");
 
+// Permission Model v2 Phase 2 (R2): mirrors the backend gate that allows only
+// workspace owners/admins to create projects — a plain member must not even
+// see the Create Project trigger in the UI.
+export const canManageWorkspace = (
+  workspaceRole: string | null | undefined
+): boolean => workspaceRole === "owner" || workspaceRole === "admin";
+
 interface ProjectLike {
   members?: { user: string | { _id: string }; role: string }[];
 }

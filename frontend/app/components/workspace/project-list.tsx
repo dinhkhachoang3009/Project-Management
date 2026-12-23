@@ -6,6 +6,8 @@ interface ProjectListProps {
   workspaceId: string;
   projects: Project[];
   onCreateProject: () => void;
+  /** R2 (Permission Model v2 Phase 2): create project is admin/owner-only. */
+  canCreateProject: boolean;
 }
 
 const getProjectProgress = (project: Project) => {
@@ -20,6 +22,7 @@ export const ProjectList = ({
   workspaceId,
   projects,
   onCreateProject,
+  canCreateProject,
 }: ProjectListProps) => {
   return (
     <div>
@@ -29,7 +32,7 @@ export const ProjectList = ({
           <NoDataFound
             title="No projects found"
             description="Create a project to get started"
-            buttonText="Create Project"
+            buttonText={canCreateProject ? "Create Project" : undefined}
             buttonAction={onCreateProject}
           />
         ) : (

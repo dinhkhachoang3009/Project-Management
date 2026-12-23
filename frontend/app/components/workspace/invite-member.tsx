@@ -22,7 +22,7 @@ interface InviteMemberDialogProps {
 }
 export type InviteMemberFormData = z.infer<typeof inviteMemberSchema>;
 
-const ROLES = ["admin", "member", "viewer"] as const;
+const ROLES = ["admin", "member"] as const;
 
 export const InviteMemberDialog = ({
   isOpen,
@@ -56,10 +56,12 @@ export const InviteMemberDialog = ({
   // generate the token-gated link when the Share Link tab is first viewed.
   // The backend reuses the active link until it expires, so an admin can
   // re-open the dialog anywhere without silently revoking a shared link.
+  // The backend invite-link schema is strict: no role field — link joiners
+  // are always members (Permission Model v2 Phase 2).
   useEffect(() => {
     if (inviteTab === "link" && isOpen && !inviteLink && workspaceId) {
       generateInviteLink(
-        { workspaceId, role: "member" },
+        { workspaceId },
         {
           onSuccess: (res: any) => setInviteLink(res.link),
           onError: (error: any) => {
@@ -80,7 +82,7 @@ export const InviteMemberDialog = ({
     if (!workspaceId) return;
 
     generateInviteLink(
-      { workspaceId, role: "member", regenerate: true },
+      { workspaceId, regenerate: true },
       {
         onSuccess: (res: any) => {
           setInviteLink(res.link);

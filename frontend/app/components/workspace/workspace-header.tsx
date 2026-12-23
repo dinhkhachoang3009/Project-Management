@@ -9,13 +9,15 @@ interface WorkspaceHeaderProps {
   members: {
     _id?: string;
     user: User;
-    role: "admin" | "member" | "owner" | "viewer";
+    role: "admin" | "member" | "owner";
     joinedAt: Date;
   }[];
   onCreateProject: () => void;
   onInviteMember: () => void;
   canEditWorkspace?: boolean;
   onEditWorkspace?: () => void;
+  /** R2 (Permission Model v2 Phase 2): create project is admin/owner-only. */
+  canCreateProject: boolean;
 }
 
 export const WorkspaceHeader = ({
@@ -25,6 +27,7 @@ export const WorkspaceHeader = ({
   onInviteMember,
   canEditWorkspace,
   onEditWorkspace,
+  canCreateProject,
 }: WorkspaceHeaderProps) => {
   return (
     <div className="space-y-8">
@@ -55,10 +58,12 @@ export const WorkspaceHeader = ({
               <UserPlus className="size-4 mr-2" />
               Invite
             </Button>
-            <Button onClick={onCreateProject}>
-              <Plus className="size-4 mr-2" />
-              Create Project
-            </Button>
+            {canCreateProject && (
+              <Button onClick={onCreateProject}>
+                <Plus className="size-4 mr-2" />
+                Create Project
+              </Button>
+            )}
           </div>
         </div>
 

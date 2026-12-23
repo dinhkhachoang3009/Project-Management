@@ -18,7 +18,7 @@ export interface Workspace {
   members: {
     _id?: string;
     user: User;
-    role: "admin" | "member" | "owner" | "viewer";
+    role: "admin" | "member" | "owner";
     joinedAt: Date;
   }[];
   createdAt: Date;
@@ -45,7 +45,7 @@ export interface Project {
   tasks: Task[];
   members: {
     user: User;
-    role: "manager" | "contributor" | "viewer";
+    role: "manager" | "contributor";
   }[];
   createdAt: Date;
   updatedAt: Date;
@@ -59,7 +59,6 @@ export type TaskPriority = "High" | "Medium" | "Low";
 export enum ProjectMemberRole {
   MANAGER = "manager",
   CONTRIBUTOR = "contributor",
-  VIEWER = "viewer",
 }
 
 export interface Subtask {
@@ -101,7 +100,7 @@ export interface Attachment {
 export interface MemberProps {
   _id?: string;
   user: User;
-  role: "admin" | "member" | "owner" | "viewer";
+  role: "admin" | "member" | "owner";
   joinedAt: Date;
 }
 

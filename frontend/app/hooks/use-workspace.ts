@@ -53,8 +53,12 @@ export const useGetWorkspaceStatsQuery = (workspaceId: string | null | undefined
 
 export const useInviteMemberMutation = () => {
   return useMutation({
+    // body-only fields: workspaceId goes in the URL
     mutationFn: (data: { email: string; role: string; workspaceId: string }) =>
-      postData(`/workspaces/${data.workspaceId}/invite-member`, data),
+      postData(`/workspaces/${data.workspaceId}/invite-member`, {
+        email: data.email,
+        role: data.role,
+      }),
   });
 };
 
@@ -69,11 +73,14 @@ export const useAcceptInviteByTokenMutation = () => {
 
 export const useGenerateInviteLinkMutation = () => {
   return useMutation({
-    mutationFn: (data: {
-      workspaceId: string;
-      role?: string;
-      regenerate?: boolean;
-    }) => postData(`/workspaces/${data.workspaceId}/invite-link`, data),
+    // no role field — the backend invite-link schema is strict (any body
+    // carrying `role` gets a 400); link joiners are always members
+    mutationFn: (data: { workspaceId: string; regenerate?: boolean }) =>
+      // body-only fields: workspaceId goes in the URL — the backend invite-link
+      // schema is strict, so a body carrying workspaceId gets a 400
+      postData(`/workspaces/${data.workspaceId}/invite-link`, {
+        ...(data.regenerate ? { regenerate: true } : {}),
+      }),
   });
 };
 

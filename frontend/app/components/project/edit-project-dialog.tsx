@@ -371,8 +371,7 @@ export const EditProjectDialog = ({
                                                   ...m,
                                                   role: role as
                                                     | "contributor"
-                                                    | "manager"
-                                                    | "viewer",
+                                                    | "manager",
                                                 }
                                               : m
                                           )
@@ -388,9 +387,6 @@ export const EditProjectDialog = ({
                                         </SelectItem>
                                         <SelectItem value="contributor">
                                           Contributor
-                                        </SelectItem>
-                                        <SelectItem value="viewer">
-                                          Viewer
                                         </SelectItem>
                                       </SelectContent>
                                     </Select>

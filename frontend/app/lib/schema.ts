@@ -50,7 +50,7 @@ export const projectSchema = z.object({
     .array(
       z.object({
         user: z.string(),
-        role: z.enum(["manager", "contributor", "viewer"]),
+        role: z.enum(["manager", "contributor"]),
       })
     )
     .optional(),
@@ -59,5 +59,5 @@ export const projectSchema = z.object({
 
 export const inviteMemberSchema = z.object({
   email: z.string().email(),
-  role: z.enum(["admin", "member", "viewer"]),
+  role: z.enum(["admin", "member"]),
 });
