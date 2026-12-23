@@ -61,10 +61,23 @@ const createJoinRequest = async (req, res) => {
       });
     }
 
-    await ProjectJoinRequest.create({
-      project: project._id,
-      user: req.user._id,
-    });
+    // The friendly dup-guard above stays; this inner catch covers the race
+    // where a duplicate slipped past the query and hit the unique partial
+    // index (Mongo duplicate key → 11000). Any other error still bubbles
+    // to the outer 500.
+    try {
+      await ProjectJoinRequest.create({
+        project: project._id,
+        user: req.user._id,
+      });
+    } catch (error) {
+      if (error?.code === 11000) {
+        return res.status(400).json({
+          message: "You already have a pending request",
+        });
+      }
+      throw error;
+    }
 
     recordActivity(
       req.user._id,
@@ -163,29 +176,34 @@ const resolveJoinRequest = async (req, res) => {
       });
     }
 
-    if (joinRequest.status !== "pending") {
+    // Atomic claim: whoever flips pending → terminal status first wins.
+    // The loser's findOneAndUpdate matches nothing (status no longer
+    // "pending") and gets null → the same 400 as a sequential
+    // double-resolve. Closes the check-then-save race window.
+    const nextStatus = action === "accept" ? "approved" : "rejected";
+    const claimed = await ProjectJoinRequest.findOneAndUpdate(
+      { _id: joinRequest._id, status: "pending" },
+      { status: nextStatus, resolvedBy: req.user._id, resolvedAt: new Date() },
+      { new: true }
+    );
+    if (!claimed) {
       return res.status(400).json({ message: "Request already resolved" });
     }
-
-    joinRequest.status = action === "accept" ? "approved" : "rejected";
-    joinRequest.resolvedBy = req.user._id;
-    joinRequest.resolvedAt = new Date();
-    await joinRequest.save();
 
     if (action === "accept") {
       // guard: another path (e.g. email invite) may have added the user in
       // the meantime — never create a duplicate membership
       const alreadyMember = project.members.some(
-        (member) => member.user.toString() === joinRequest.user.toString()
+        (member) => member.user.toString() === claimed.user.toString()
       );
       if (!alreadyMember) {
         await Project.findByIdAndUpdate(project._id, {
-          $push: { members: { user: joinRequest.user, role: "contributor" } },
+          $push: { members: { user: claimed.user, role: "contributor" } },
         });
       }
 
       recordActivity(
-        joinRequest.user,
+        claimed.user,
         "joined_project",
         "Project",
         project._id,

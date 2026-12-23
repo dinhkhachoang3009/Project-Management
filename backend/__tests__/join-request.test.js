@@ -43,6 +43,9 @@ describe("project join requests (R6, v2 Phase 3)", () => {
     const { uri, stop } = await startTestDb();
     stopTestDb = stop;
     await mongoose.connect(uri);
+    // wait for index builds (incl. the unique partial index) so the race
+    // tests below never run before the 11000 guard is actually in place
+    await ProjectJoinRequest.init();
 
     owner = await createUser("R6 Owner", "r6-owner@test.local");
     manager = await createUser("R6 Manager", "r6-manager@test.local");
@@ -373,5 +376,122 @@ describe("project join requests (R6, v2 Phase 3)", () => {
       .send({ action: "accept" });
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ message: "Join request not found" });
+  });
+
+  // Race hardening (Polish Round 1, Task 1): the unique partial index +
+  // atomic claim close the two windows the final review parked. Fresh
+  // fixture users/projects so the rows above keep their counts.
+  const createRaceProject = (title) =>
+    Project.create({
+      title,
+      workspace: workspace._id,
+      createdBy: manager._id,
+      members: [{ user: manager._id, role: "manager" }],
+    });
+
+  test("index: two pending rows for the same (project, user) → second create rejects with code 11000; pending + approved coexist (partial filter)", async () => {
+    const [pairUserA, pairUserB] = await Promise.all([
+      createUser("R6 Index A", "r6-index-a@test.local"),
+      createUser("R6 Index B", "r6-index-b@test.local"),
+    ]);
+    const indexProject = await createRaceProject("R6 Index Project");
+
+    // same (project, user), both pending → the unique partial index wins
+    await ProjectJoinRequest.create({ project: indexProject._id, user: pairUserA._id });
+    await expect(
+      ProjectJoinRequest.create({ project: indexProject._id, user: pairUserA._id })
+    ).rejects.toMatchObject({ code: 11000 });
+
+    // partialFilterExpression: an approved history row does NOT block a
+    // pending one for the same pair
+    await ProjectJoinRequest.create({
+      project: indexProject._id,
+      user: pairUserB._id,
+      status: "approved",
+    });
+    await ProjectJoinRequest.create({ project: indexProject._id, user: pairUserB._id });
+
+    expect(
+      await ProjectJoinRequest.countDocuments({ project: indexProject._id })
+    ).toBe(3); // 1 approved + 2 pending (A + B)
+  });
+
+  test("concurrent resolve: exactly one 200 + one 400 'Request already resolved', exactly one membership entry", async () => {
+    const raceTarget = await createUser("R6 Race Target", "r6-race-target@test.local");
+    const raceProject = await createRaceProject("R6 Resolve Race Project");
+    const raceRequest = await ProjectJoinRequest.create({
+      project: raceProject._id,
+      user: raceTarget._id,
+    });
+
+    const [a, b] = await Promise.all([
+      request(app)
+        .put(`/api-v1/projects/join-requests/${raceRequest._id}`)
+        .set("Authorization", bearerFor(manager))
+        .send({ action: "accept" }),
+      request(app)
+        .put(`/api-v1/projects/join-requests/${raceRequest._id}`)
+        .set("Authorization", bearerFor(manager))
+        .send({ action: "accept" }),
+    ]);
+
+    // outcome SET, not ordering: whoever claims first wins
+    const statuses = [a.status, b.status].sort((x, y) => x - y);
+    expect(statuses).toEqual([200, 400]);
+    const loser = [a, b].find((r) => r.status === 400);
+    expect(loser.body).toEqual({ message: "Request already resolved" });
+
+    const freshProject = await Project.findById(raceProject._id);
+    expect(
+      freshProject.members.filter(
+        (m) => m.user.toString() === raceTarget._id.toString()
+      )
+    ).toHaveLength(1);
+
+    const freshRequest = await ProjectJoinRequest.findById(raceRequest._id);
+    expect(freshRequest.status).toBe("approved");
+  });
+
+  test("concurrent create: exactly one 201 'Request sent' + one 400 'You already have a pending request', exactly one pending row", async () => {
+    const raceRequester = await createUser("R6 Race Requester", "r6-race-requester@test.local");
+    const raceProject = await createRaceProject("R6 Create Race Project");
+    // the requester must be a workspace member to pass the wsRole gate
+    await Workspace.updateOne(
+      { _id: workspace._id },
+      { $push: { members: { user: raceRequester._id, role: "member" } } }
+    );
+
+    const [a, b] = await Promise.all([
+      request(app)
+        .post(`/api-v1/projects/${raceProject._id}/join-request`)
+        .set("Authorization", bearerFor(raceRequester)),
+      request(app)
+        .post(`/api-v1/projects/${raceProject._id}/join-request`)
+        .set("Authorization", bearerFor(raceRequester)),
+    ]);
+
+    const statuses = [a.status, b.status].sort((x, y) => x - y);
+    expect(statuses).toEqual([201, 400]);
+    const winner = [a, b].find((r) => r.status === 201);
+    expect(winner.body).toEqual({ message: "Request sent" });
+    const loser = [a, b].find((r) => r.status === 400);
+    expect(loser.body).toEqual({ message: "You already have a pending request" });
+
+    expect(
+      await ProjectJoinRequest.countDocuments({
+        project: raceProject._id,
+        user: raceRequester._id,
+        status: "pending",
+      })
+    ).toBe(1);
+
+    // only the 201 path records the join-request activity
+    expect(
+      await ActivityLog.countDocuments({
+        user: raceRequester._id,
+        action: "requested_project_join",
+        resourceId: raceProject._id,
+      })
+    ).toBe(1);
   });
 });

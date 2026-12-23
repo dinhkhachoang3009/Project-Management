@@ -182,6 +182,9 @@ describe('ProjectDetails — request-to-join (Permission Model v2 Phase 3, Task 
     const { unmount } = renderProjectDetails();
 
     expect(screen.getByTestId('requests-dot')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Requests (2 pending)' })
+    ).toBeInTheDocument();
     unmount();
 
     setup({
@@ -192,6 +195,7 @@ describe('ProjectDetails — request-to-join (Permission Model v2 Phase 3, Task 
     renderProjectDetails();
 
     expect(screen.queryByTestId('requests-dot')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Requests' })).toBeInTheDocument();
   });
 
   test('a workspace member without a project role can request to join', () => {
@@ -228,6 +232,35 @@ describe('ProjectDetails — request-to-join (Permission Model v2 Phase 3, Task 
 
     const button = screen.getByRole('button', { name: 'Request to join' });
     expect(button).not.toBeDisabled();
+  });
+
+  test('tells a rejected joiner their previous request was declined while keeping re-request enabled', () => {
+    setup({
+      projectMembers: [mkMember('user-2', 'manager')],
+      workspaceRole: 'member',
+      myJoinRequestStatus: 'rejected',
+    });
+    renderProjectDetails();
+
+    expect(
+      screen.getByText('Your previous request was declined')
+    ).toBeInTheDocument();
+    const button = screen.getByRole('button', { name: 'Request to join' });
+    expect(button).toBeInTheDocument();
+    expect(button).not.toBeDisabled();
+  });
+
+  test('does not show the declined message for a joiner with no request history', () => {
+    setup({
+      projectMembers: [mkMember('user-2', 'manager')],
+      workspaceRole: 'member',
+      myJoinRequestStatus: 'none',
+    });
+    renderProjectDetails();
+
+    expect(
+      screen.queryByText('Your previous request was declined')
+    ).not.toBeInTheDocument();
   });
 
   test('never shows the join button for an existing project member', () => {

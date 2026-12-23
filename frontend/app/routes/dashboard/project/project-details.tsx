@@ -162,7 +162,11 @@ const ProjectDetails = () => {
               variant="outline"
               className="relative"
               onClick={() => setIsJoinRequestsOpen(true)}
-              aria-label="Requests"
+              aria-label={
+                pendingRequestCount > 0
+                  ? `Requests (${pendingRequestCount} pending)`
+                  : "Requests"
+              }
             >
               Requests
               {pendingRequestCount > 0 && (
@@ -176,13 +180,20 @@ const ProjectDetails = () => {
           )}
 
           {isJoiner && (
-            <Button
-              variant="outline"
-              onClick={handleRequestJoin}
-              disabled={myRequestStatus === "pending" || isRequestingJoin}
-            >
-              {myRequestStatus === "pending" ? "Requested" : "Request to join"}
-            </Button>
+            <>
+              <Button
+                variant="outline"
+                onClick={handleRequestJoin}
+                disabled={myRequestStatus === "pending" || isRequestingJoin}
+              >
+                {myRequestStatus === "pending" ? "Requested" : "Request to join"}
+              </Button>
+              {myRequestStatus === "rejected" && (
+                <p className="text-xs text-muted-foreground self-center">
+                  Your previous request was declined
+                </p>
+              )}
+            </>
           )}
         </div>
       </div>
