@@ -4,6 +4,7 @@ import User from "../models/user.js";
 import Workspace from "../models/workspace.js";
 import ActivityLog from "../models/activity.js";
 import { recordActivity } from "../libs/index.js";
+import { createNotifications } from "../libs/notify.js";
 import { resolveTaskAccess, resolveTaskMember } from "../libs/permissions.js";
 
 // B3b (D4): assignees must be existing users who are members of the task's
@@ -115,6 +116,21 @@ const createTask = async (req, res) => {
       newTask._id,
       { title }
     );
+
+    // Batch 3 Task E: task_assigned fires for every fresh assignee — the
+    // helper dedupes and skips the actor, so a manager creating for themself
+    // gets no row, and a contributor's stripped [self] list resolves to zero.
+    await createNotifications({
+      recipients: newTask.assignees,
+      actorId: req.user._id,
+      type: "task_assigned",
+      refs: {
+        task: newTask._id,
+        project: newTask.project,
+        workspace: project.workspace,
+      },
+      data: { taskTitle: newTask.title },
+    });
 
     res.status(201).json(newTask);
   } catch (error) {
@@ -348,6 +364,17 @@ const updateTaskAssignees = async (req, res) => {
       return res.status(assigneeStatus).json({ message: assigneeError });
     }
 
+    // Batch 3 Task E: diff BEFORE the save overwrites task.assignees —
+    // only freshly added users are notified, removals stay silent.
+    const previousIds = new Set(task.assignees.map((a) => a.toString()));
+    const addedIds = [
+      ...new Set(
+        (assignees ?? [])
+          .map((a) => a?.toString())
+          .filter((id) => id && !previousIds.has(id))
+      ),
+    ];
+
     task.assignees = assignees;
     await task.save();
 
@@ -358,6 +385,20 @@ const updateTaskAssignees = async (req, res) => {
       task._id,
       { field: "assignees" }
     );
+
+    if (addedIds.length > 0) {
+      await createNotifications({
+        recipients: addedIds,
+        actorId: req.user._id,
+        type: "task_assigned",
+        refs: {
+          task: task._id,
+          project: task.project,
+          workspace: project.workspace,
+        },
+        data: { taskTitle: task.title },
+      });
+    }
 
     res.status(200).json(task);
   } catch (error) {

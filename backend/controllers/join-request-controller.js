@@ -2,6 +2,7 @@ import Workspace from "../models/workspace.js";
 import Project from "../models/project.js";
 import ProjectJoinRequest from "../models/project-join-request.js";
 import { recordActivity } from "../libs/index.js";
+import { createNotifications } from "../libs/notify.js";
 
 // R6 (v2 Phase 3): who can view/resolve join requests — the project manager
 // OR a workspace owner/admin (an owner/admin does not need to be a project
@@ -86,6 +87,17 @@ const createJoinRequest = async (req, res) => {
       project._id,
       { title: project.title }
     );
+
+    // Batch 3 Task E: every project manager learns about the new request
+    await createNotifications({
+      recipients: project.members
+        .filter((member) => member.role === "manager")
+        .map((member) => member.user),
+      actorId: req.user._id,
+      type: "join_request_created",
+      refs: { project: project._id, workspace: project.workspace },
+      data: { projectName: project.title },
+    });
 
     return res.status(201).json({ message: "Request sent" });
   } catch {
@@ -210,6 +222,20 @@ const resolveJoinRequest = async (req, res) => {
         { title: project.title }
       );
     }
+
+    // Batch 3 Task E: notify only on a successful atomic claim — the
+    // double-resolve loser got null above and never reaches this dispatch,
+    // so a request always yields exactly one resolution notification.
+    await createNotifications({
+      recipients: [claimed.user],
+      actorId: req.user._id,
+      type:
+        action === "accept"
+          ? "join_request_approved"
+          : "join_request_rejected",
+      refs: { project: claimed.project, workspace: project.workspace },
+      data: { projectName: project.title },
+    });
 
     return res.status(200).json({
       message: action === "accept" ? "Join request accepted" : "Join request rejected",

@@ -9,6 +9,7 @@ import WorkspaceInvite from "../models/workspace-invite.js";
 import jwt from "jsonwebtoken";
 import { sendEmail } from "../libs/send-email.js";
 import { recordActivity } from "../libs/index.js";
+import { createNotifications } from "../libs/notify.js";
 
 const createWorkspace = async (req, res) => {
   try {
@@ -209,6 +210,17 @@ const inviteUserToWorkspace = async (req, res) => {
       "You have been invited to join a workspace",
       emailContent
     );
+
+    // Batch 3 Task E: direct email invite → in-app notification for the
+    // existing user. Invite LINKS (createInviteLink) intentionally do not
+    // notify — only direct invites do.
+    await createNotifications({
+      recipients: [existingUser._id],
+      actorId: req.user._id,
+      type: "workspace_invited",
+      refs: { workspace: workspace._id },
+      data: { workspaceName: workspace.name },
+    });
 
     res.status(200).json({
       message: "Invitation sent successfully",
