@@ -60,6 +60,10 @@ jobs:
     defaults:
       run:
         working-directory: ./backend
+    env:
+      # CI không có .env — invite-link tests dựng URL từ FRONTEND_URL
+      # (workspace-controller.js:276,312). Thiếu → new URL() throw "Invalid URL" → 5 test fail.
+      FRONTEND_URL: http://localhost:3000
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -75,7 +79,9 @@ jobs:
         run: npm ci
 
       - name: Run tests
-        run: npm test
+        # --forceExit: seatbelt CI — jest còn open-handle chưa fix dứt (backlog backend)
+        # → không tự thoát → job treo 6h. Fix thật (đóng handle) để phase sau.
+        run: npm test -- --forceExit
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
