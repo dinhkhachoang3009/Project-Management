@@ -1,0 +1,28 @@
+# TaskManager — production trên vm2 (Oracle ARM64, 129.221.148.199)
+# Chạy trên VM: copy file này + .env (IMAGE_TAG=<commit-sha>) + backend/.env.docker
+# + frontend/.env.docker vào /home/ubuntu/taskmanager/ rồi:
+#   cd /home/ubuntu/taskmanager && sudo docker compose up -d
+# Deploy bằng image SHA-tag từ GHCR — KHÔNG build trên server, KHÔNG dùng :latest.
+# KHÔNG gồm prometheus/grafana (phase sau theo roadmap doc 02 — quyết định 2026-12-24).
+# Bind 127.0.0.1 vì nginx đứng cùng máy vm2 proxy sang (deploy skill hard rule).
+
+services:
+  backend:
+    image: ghcr.io/dinhkhachoang3009/taskmanager-be:${IMAGE_TAG}
+    container_name: taskmanager-backend
+    ports:
+      - "127.0.0.1:5000:5000"
+    env_file:
+      - ./backend/.env.docker
+    restart: unless-stopped
+
+  frontend:
+    image: ghcr.io/dinhkhachoang3009/taskmanager-fe:${IMAGE_TAG}
+    container_name: taskmanager-frontend
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - ./frontend/.env.docker
+    depends_on:
+      - backend
+    restart: unless-stopped
