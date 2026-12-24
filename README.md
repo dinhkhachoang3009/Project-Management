@@ -1,6 +1,6 @@
 ﻿# TaskManager — Quản Lý Dự Án & Công Việc Nhóm / Team Project & Task Management
 
-> **Live Demo:** [https://taskmanager.qzz.io](https://taskmanager.qzz.io)
+> **Live Demo:** [https://taskmanager.hoangvjp.qd.je](https://taskmanager.hoangvjp.qd.je)
 
 ---
 
@@ -84,8 +84,9 @@
 | SonarCloud | Code quality & coverage analysis |
 | Prometheus | Metrics collection |
 | Grafana | Metrics visualization |
-| Terraform | Infrastructure as Code (Cloudflare DNS) |
-| Uptime Kuma | Uptime monitoring |
+| Nginx + Let's Encrypt (certbot) | Reverse proxy + TLS cho production (vm2) — auto-renew |
+| Terraform | Infrastructure as Code (Cloudflare DNS — zone cũ taskmanager.qzz.io) |
+| Uptime Kuma | Uptime monitoring (chưa dựng lại trên infra mới — phase sau) |
 
 ---
 
@@ -95,11 +96,16 @@
 Project-Management/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                  # GitHub Actions CI/CD pipeline
-├── infrastructure/                 # Terraform IaC (Cloudflare DNS)
+│       └── ci.yml                  # GitHub Actions CI/CD (build matrix amd64 + arm64)
+├── deploy/                         # Production trên VM (vm2, Oracle ARM64)
+│   └── vm2/
+│       ├── docker-compose.yml      # Compose prod — pull image SHA-tag từ GHCR
+│       └── nginx-taskmanager.conf  # Nginx vhost (FE + BE; TLS do certbot thêm)
+├── infrastructure/                 # Terraform IaC — Cloudflare DNS (zone cũ qzz.io)
 │   ├── main.tf
 │   ├── provider.tf
 │   ├── variables.tf
+│   ├── hoangvjp.tf                 # (deprecated — DNS hoangvjp.qd.je quản lý ở DigitalPlat)
 │   └── README.md
 ├── backend/                        # Backend (Node.js + Express)
 │   ├── index.js                    # Express server entry point
@@ -601,17 +607,17 @@ Dưới đây là toàn bộ quy trình DevOps của TaskManager — từ lúc d
 ```mermaid
 flowchart TD
     A["👨‍💻 Developer sửa code / Code locally"] --> B["📝 Commit & Push to GitHub"]
-    B --> C["⚡ GitHub Actions Trigger"]
-    C --> D["🔍 Lint Backend & Frontend"]
-    D --> E["🧪 Run Tests"]
-    E --> F["🔐 Security Scan<br/>SonarCloud + Trivy"]
-    F --> G{"✅ PASS?"}
-    G -->|No / Không| H["❌ Pipeline Failed<br/>Block & Notify"]
-    G -->|Yes / Có| I["🐳 Build Docker Images"]
-    I --> J["📦 Push to GHCR"]
-    J --> K["🚀 Railway Auto-Deploy"]
-    K --> L["🌐 Cloudflare DNS<br/>taskmanager.qzz.io"]
-    L --> M["📊 Monitoring & Alerting<br/>Prometheus / Grafana / Uptime Kuma"]
+    B --> C["⚡ GitHub Actions: Lint + Test (BE/FE)"]
+    C --> D["🔐 SonarCloud Scan"]
+    C --> E["🐳 Build matrix — runner native<br/>amd64 (ubuntu-latest) + arm64 (ubuntu-24.04-arm)"]
+    E --> F["📦 Merge multi-arch manifests → GHCR<br/>tags: latest + commit SHA"]
+    F --> G["🛡️ Trivy CVE Scan"]
+    D --> H{"✅ CI GREEN?"}
+    G --> H
+    H -->|No / Không| I["❌ Pipeline Failed<br/>Block & Notify"]
+    H -->|Yes / Có| J["🚀 Deploy vm2 (Oracle ARM64)<br/>docker compose pull image :SHA"]
+    J --> K["🌐 DNS DigitalPlat + nginx + TLS Let's Encrypt<br/>taskmanager.hoangvjp.qd.je"]
+    K --> L["📊 Monitoring & Alerting<br/>Prometheus / Grafana (local) — prod: phase sau"]
 ```
 
 ### Giải thích nhanh / Quick explanation
@@ -620,11 +626,12 @@ flowchart TD
 |-------------|---------------------|
 | **1. Local Dev** | Developer chạy code local bằng Docker Compose hoặc manual setup / Developer runs code locally with Docker Compose or manual setup |
 | **2. Git Push** | Push lên `main`, `develop` hoặc tạo PR / Push to branches or open PR |
-| **3. CI Pipeline** | GitHub Actions chạy lint, test, security scan / GitHub Actions runs lint, test, and security scan |
-| **4. Build & Push** | Nếu PASS → build Docker image và push lên GHCR / If passed, build Docker images and push to GHCR |
-| **5. CD / Deploy** | Railway tự động deploy từ code/image mới / Railway auto-deploys from the latest code/image |
-| **6. DNS** | Cloudflare DNS được quản lý bằng Terraform / Cloudflare DNS managed by Terraform |
-| **7. Monitoring** | Theo dõi uptime, metrics, logs qua Uptime Kuma, Prometheus, Grafana / Monitor uptime, metrics, and logs |
+| **3. CI Pipeline** | GitHub Actions: lint → test (BE/FE) → SonarCloud / lint → tests → SonarCloud |
+| **4. Build multi-arch** | 2 job song song trên **runner native** (amd64: `ubuntu-latest`, arm64: `ubuntu-24.04-arm`) — push tag trung gian `<sha>-amd64`/`<sha>-arm64` lên GHCR / parallel per-platform builds on native runners |
+| **5. Merge + Scan** | `merge-manifests` ghép manifest list `:latest` + `:sha` → Trivy CVE scan cả 2 image / merge multi-arch manifests, then Trivy scan |
+| **6. Deploy (prod vm2)** | Pull image **`:sha`** từ GHCR lên **vm2** qua `deploy/vm2/docker-compose.yml` — không build trên server / pull SHA-tagged image on the VM — never build on the server |
+| **7. DNS + TLS** | DNS **DigitalPlat** (hoangvjp.qd.je) + nginx reverse proxy + **Let's Encrypt** (auto-renew) / DigitalPlat DNS + nginx + TLS |
+| **8. Monitoring** | Prometheus + Grafana (stack local); monitoring cho prod = phase sau / local Prometheus + Grafana; prod monitoring planned |
 
 ---
 
@@ -634,15 +641,15 @@ Pipeline chạy tự động trên GitHub Actions mỗi khi push lên `main`/`de
 
 | Job | Mô tả |
 |-----|-------|
-| `lint-backend` | ESLint backend |
-| `lint-frontend` | ESLint frontend |
-| `test-backend` | Jest + coverage upload |
+| `lint-backend` / `lint-frontend` | ESLint |
+| `test-backend` | Jest + coverage upload (env `FRONTEND_URL` cho invite-link tests; `--forceExit` seatbelt chống treo) |
 | `test-frontend` | Vitest |
-| `sonarcloud` | Code quality scan |
-| `build-and-push` | Build Docker images → push GHCR |
-| `trivy-scan` | CVE scan images |
+| `sonarcloud` | Code quality scan (chạy song song với build) |
+| `build-and-push` (matrix ×2) | Build image **từng platform trên runner native** — amd64 (`ubuntu-latest`) + arm64 (`ubuntu-24.04-arm`), push tag trung gian `<sha>-amd64`/`<sha>-arm64` (timeout 20 phút/job) |
+| `merge-manifests` | `docker buildx imagetools create` ghép 2 platform → manifest list `:latest` + `:<commit-sha>` |
+| `trivy-scan` | CVE scan cả 2 image |
 
-Images được push lên: `ghcr.io/dinhkhachoang3009/taskmanager-be` và `ghcr.io/dinhkhachoang3009/taskmanager-fe`
+Images được push lên: `ghcr.io/dinhkhachoang3009/taskmanager-be` và `ghcr.io/dinhkhachoang3009/taskmanager-fe` (tag `latest` + commit SHA, multi-arch amd64 + arm64)
 
 ---
 
@@ -675,29 +682,40 @@ histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))  # P95 
 process_resident_memory_bytes                                    # Memory usage
 ```
 
-### Uptime Kuma
-Dùng để ping API liên tục và nhận alert khi service down.
+### Uptime Kuma (phase sau)
+Dùng để ping API liên tục và nhận alert khi service down. Trước đây chạy trên GCP VM (đã down từ 12/2026) — sẽ dựng lại cho prod vm2 ở phase sau.
 
 ---
 
 ## 🌍 Deployment
 
-### Railway (Production)
-Dự án được triển khai trên **Railway** sử dụng **Dockerfile** (auto-detect).
+### Production — Oracle VM (vm2, ARM64)
 
-- **Frontend:** `https://taskmanager.qzz.io`
-- **Backend API:** `https://api.taskmanager.qzz.io`
+App chạy production trên **VM Oracle Cloud arm64** (129.221.148.199): Docker Compose pull **image SHA-tag** từ GHCR (không build trên server), đứng sau **nginx reverse proxy + TLS Let's Encrypt** (auto-renew):
 
-### Infrastructure as Code (Terraform)
-DNS records trên Cloudflare được quản lý bằng Terraform trong thư mục `infrastructure/`.
+- **Frontend:** `https://taskmanager.hoangvjp.qd.je`
+- **Backend API:** `https://api.taskmanager.hoangvjp.qd.je`
+
+Deploy một bản mới (sau khi CI xanh):
 
 ```bash
-cd infrastructure
-$env:CLOUDFLARE_API_TOKEN = "your-token"
-terraform init
-terraform plan
-terraform apply
+# trên vm2 — đổi SHA mới rồi up
+cd /home/ubuntu/taskmanager
+nano .env                      # IMAGE_TAG=<commit-sha-mới>
+sudo docker compose up -d
 ```
+
+Rollback = đổi `IMAGE_TAG` về SHA cũ + `up -d`.
+
+File deploy nằm trong repo: `deploy/vm2/` (docker-compose.yml + nginx vhost). Env production nằm trên vm2 (`/home/ubuntu/taskmanager/backend/.env.docker`).
+
+### DNS (DigitalPlat)
+
+Domain `hoangvjp.qd.je` quản lý bằng **DigitalPlat DNS native** (dash.domain.digitalplat.org) — 2 A record trỏ về `129.221.148.199`. Lưu ý: `qd.je` không thuộc Public Suffix List nên **Cloudflare không nhận zone này** (subdomain zone = Enterprise) — không dùng CF/Terraform cho domain mới.
+
+### Lịch sử: Railway + Terraform (đã ngừng 12/2026)
+
+Trước đây production chạy trên Railway, domain `taskmanager.qzz.io` qua Cloudflare DNS quản lý bằng Terraform trong `infrastructure/`. Railway đã hủy 12/2026 — zone qzz.io + Terraform cũ (kể cả `hoangvjp.tf` deprecated) giữ lại làm history.
 
 ---
 
@@ -736,6 +754,10 @@ terraform apply
 | Biến | Mô tả |
 |------|-------|
 | `VITE_API_URL` | URL backend API (e.g., `http://localhost:5000/api-v1`) |
+
+### Production (vm2)
+- Env prod nằm trên vm2 (`/home/ubuntu/taskmanager/backend/.env.docker`): `FRONTEND_URL=https://taskmanager.hoangvjp.qd.je`, `ARCJET_ENV=production`, `NODE_ENV=production` (+ các secret như local).
+- `VITE_API_URL` production **được bake vào image lúc CI build** (build-arg trong `.github/workflows/ci.yml`): `https://api.taskmanager.hoangvjp.qd.je/api-v1` — đổi domain thì sửa CI rồi build lại image.
 
 ---
 
