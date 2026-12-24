@@ -135,9 +135,25 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   build-and-push:
-    name: Build & Push Docker Images
+    # Round 9 (24-12, user duyệt): matrix build — mỗi platform chạy trên runner NATIVE
+    # (amd64: ubuntu-latest, arm64: ubuntu-24.04-arm — free cho repo public) → bỏ QEMU hẳn
+    # (FE vite build dưới QEMU từng kẹt 30+ phút vì runner free xổ số). Timeout 20 phút
+    # theo yêu cầu user. Mỗi job push tag trung gian <sha>-amd64/-arm64; job merge-manifests
+    # ghép thành manifest list :latest + :sha như cũ.
+    name: Build & Push (${{ matrix.platform }})
     needs: [test-backend, test-frontend]
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            suffix: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            suffix: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -145,12 +161,10 @@ jobs:
       REGISTRY: ghcr.io
       IMAGE_BE: ghcr.io/dinhkhachoang3009/taskmanager-be
       IMAGE_FE: ghcr.io/dinhkhachoang3009/taskmanager-fe
+      PLATFORM_TAG: ${{ github.sha }}-${{ matrix.suffix }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - name: Set up QEMU (for linux/arm64 builds — Oracle VMs are arm64)
-        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -166,27 +180,58 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: ./backend
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
           push: true
-          tags: |
-            ${{ env.IMAGE_BE }}:latest
-            ${{ env.IMAGE_BE }}:${{ github.sha }}
+          tags: ${{ env.IMAGE_BE }}:${{ env.PLATFORM_TAG }}
 
       - name: Build and push frontend
         uses: docker/build-push-action@v5
         with:
           context: ./frontend
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
           push: true
           build-args: |
             VITE_API_URL=https://api.taskmanager.hoangvjp.qd.je/api-v1
-          tags: |
-            ${{ env.IMAGE_FE }}:latest
-            ${{ env.IMAGE_FE }}:${{ github.sha }}
+          tags: ${{ env.IMAGE_FE }}:${{ env.PLATFORM_TAG }}
+
+  merge-manifests:
+    name: Merge multi-arch manifests (latest + sha)
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_BE: ghcr.io/dinhkhachoang3009/taskmanager-be
+      IMAGE_FE: ghcr.io/dinhkhachoang3009/taskmanager-fe
+    steps:
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge backend manifest list (amd64 + arm64 → :latest + :sha)
+        run: |
+          docker buildx imagetools create \
+            -t ${{ env.IMAGE_BE }}:latest \
+            -t ${{ env.IMAGE_BE }}:${{ github.sha }} \
+            ${{ env.IMAGE_BE }}:${{ github.sha }}-amd64 \
+            ${{ env.IMAGE_BE }}:${{ github.sha }}-arm64
+
+      - name: Merge frontend manifest list (amd64 + arm64 → :latest + :sha)
+        run: |
+          docker buildx imagetools create \
+            -t ${{ env.IMAGE_FE }}:latest \
+            -t ${{ env.IMAGE_FE }}:${{ github.sha }} \
+            ${{ env.IMAGE_FE }}:${{ github.sha }}-amd64 \
+            ${{ env.IMAGE_FE }}:${{ github.sha }}-arm64
 
   trivy-scan:
     name: Trivy Security Scan
-    needs: build-and-push
+    needs: merge-manifests
     runs-on: ubuntu-latest
     permissions:
       contents: read
