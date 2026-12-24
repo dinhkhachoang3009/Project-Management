@@ -129,7 +129,8 @@ jobs:
           path: backend/coverage
 
       - name: SonarCloud Scan
-        uses: SonarSource/sonarqube-scan-action@v5
+        # v6 (fix 24-12): v5 đã unsupported + chứa security vulnerability (cảnh báo ngay trong log run)
+        uses: SonarSource/sonarqube-scan-action@v6
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
