@@ -337,52 +337,217 @@ const getWorkspaceStats = async (req, res) => {
       });
     }
 
-    const [totalProjects, projects] = await Promise.all([
-      Project.countDocuments({ workspace: workspaceId, isArchived: false }),
-      Project.find({ workspace: workspaceId, isArchived: false })
-        .populate(
-          "tasks",
-          "title status dueDate project updatedAt createdAt isArchived priority"
-        )
-        .sort({ createdAt: -1 })
-        .lean(),
+    // Aggregation rewrite (response contract locked). The old version loaded
+    // every project, populated every task and computed everything in JS
+    // loops; the two pipelines below push the counting/bucketing into
+    // MongoDB and only materialize what the response actually contains.
+    //
+    // locked D3 contract: archived tasks are excluded from ALL dashboard
+    // numbers — every task-sourced branch below filters isArchived: false
+    // once at the source (totals, trends, upcoming and productivity all read
+    // from these filtered matches), mirroring the old single-filtered-list
+    // rule. recentProjects intentionally keeps archived tasks nested inside
+    // the 5 project docs, exactly like the old populate did.
+
+    const now = new Date();
+    const weekAhead = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+
+    // D4: trends bucket by createdAt with UTC day math — the container's TZ
+    // must not shift which day a task lands in, nor the weekday label. The
+    // old code compared UTC calendar dates over [today-6 .. today], so the
+    // pipeline equivalent is that UTC-day window, not a rolling 24h offset.
+    const trendWindowStart = new Date(now);
+    trendWindowStart.setUTCHours(0, 0, 0, 0);
+    trendWindowStart.setUTCDate(trendWindowStart.getUTCDate() - 6);
+    const trendWindowEnd = new Date(now);
+    trendWindowEnd.setUTCHours(0, 0, 0, 0);
+    trendWindowEnd.setUTCDate(trendWindowEnd.getUTCDate() + 1);
+
+    // same task shape the old populate select produced: "title status
+    // dueDate project updatedAt createdAt isArchived priority" (+ _id)
+    const taskFields = {
+      title: 1,
+      status: 1,
+      dueDate: 1,
+      project: 1,
+      updatedAt: 1,
+      createdAt: 1,
+      isArchived: 1,
+      priority: 1,
+    };
+
+    // Pass 1 — non-archived projects of the workspace, newest first: total,
+    // status pie, per-project productivity and the 5 most recent projects
+    // with their task docs (reference-array order, like the old populate).
+    const [projectAgg] = await Project.aggregate([
+      { $match: { workspace: workspace._id, isArchived: false } },
+      { $sort: { createdAt: -1 } },
+      {
+        $facet: {
+          total: [{ $count: "count" }],
+          statusCounts: [{ $group: { _id: "$status", count: { $sum: 1 } } }],
+          // one row per project — projects without tasks still get a row
+          productivity: [
+            {
+              $lookup: {
+                from: "tasks",
+                let: { pid: "$_id" },
+                pipeline: [
+                  {
+                    $match: {
+                      $expr: { $eq: ["$project", "$$pid"] },
+                      isArchived: false,
+                    },
+                  },
+                ],
+                as: "projectTasks",
+              },
+            },
+            {
+              $project: {
+                _id: 1,
+                name: "$title",
+                completed: {
+                  $size: {
+                    $filter: {
+                      input: "$projectTasks",
+                      as: "task",
+                      cond: { $eq: ["$$task.status", "Done"] },
+                    },
+                  },
+                },
+                total: { $size: "$projectTasks" },
+              },
+            },
+          ],
+          recent: [
+            { $limit: 5 },
+            { $addFields: { tasksRef: "$tasks" } },
+            {
+              $lookup: {
+                from: "tasks",
+                let: { pid: "$_id" },
+                pipeline: [
+                  { $match: { $expr: { $eq: ["$project", "$$pid"] } } },
+                  { $project: taskFields },
+                ],
+                as: "tasks",
+              },
+            },
+            {
+              // $lookup returns foreign docs in natural order, but populate
+              // walks the project's reference array — reorder to match
+              // ($map drops dead references, like populate did)
+              $addFields: {
+                tasks: {
+                  $map: {
+                    input: "$tasksRef",
+                    as: "taskRef",
+                    in: {
+                      $arrayElemAt: [
+                        {
+                          $filter: {
+                            input: "$tasks",
+                            as: "task",
+                            cond: { $eq: ["$$task._id", "$$taskRef"] },
+                          },
+                        },
+                        0,
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            { $unset: "tasksRef" },
+          ],
+        },
+      },
     ]);
 
-    // locked D3 contract: archived tasks are excluded from ALL dashboard
-    // numbers — filter once here; totals, charts, trends, upcoming and
-    // productivity all read from this single filtered list
-    const tasks = projects.flatMap((project) =>
-      project.tasks.filter((task) => task.isArchived === false)
-    );
+    // Pass 2 — non-archived tasks of those projects in one round trip:
+    // total, status/priority pies, the upcoming window and the 7-day trend.
+    const [taskAgg] = await Task.aggregate([
+      {
+        $match: {
+          project: {
+            $in: projectAgg.productivity.map((project) => project._id),
+          },
+          isArchived: false,
+        },
+      },
+      {
+        $facet: {
+          total: [{ $count: "count" }],
+          statusCounts: [{ $group: { _id: "$status", count: { $sum: 1 } } }],
+          priorityCounts: [
+            { $group: { _id: "$priority", count: { $sum: 1 } } },
+          ],
+          upcoming: [
+            {
+              $match: {
+                status: { $ne: "Done" },
+                dueDate: { $gt: now, $lte: weekAhead },
+              },
+            },
+            {
+              $lookup: {
+                from: "projects",
+                let: { pid: "$project" },
+                pipeline: [
+                  { $match: { $expr: { $eq: ["$_id", "$$pid"] } } },
+                  { $project: { createdAt: 1 } },
+                ],
+                as: "projectDoc",
+              },
+            },
+            { $unwind: "$projectDoc" },
+            { $sort: { "projectDoc.createdAt": -1, _id: 1 } },
+            { $project: taskFields },
+          ],
+          trends: [
+            {
+              $match: {
+                createdAt: { $gte: trendWindowStart, $lt: trendWindowEnd },
+              },
+            },
+            {
+              $group: {
+                // $dayOfWeek is UTC by default: 1=Sun … 7=Sat
+                _id: { $dayOfWeek: "$createdAt" },
+                completed: {
+                  $sum: { $cond: [{ $eq: ["$status", "Done"] }, 1, 0] },
+                },
+                inProgress: {
+                  $sum: { $cond: [{ $eq: ["$status", "In Progress"] }, 1, 0] },
+                },
+                todo: {
+                  $sum: { $cond: [{ $eq: ["$status", "To Do"] }, 1, 0] },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ]);
 
-    const totalTasks = tasks.length;
+    const groupCount = (groups, key) =>
+      groups.find((group) => group._id === key)?.count ?? 0;
 
-    const totalProjectInProgress = projects.filter(
-      (project) => project.status === "In Progress"
-    ).length;
+    const stats = {
+      totalProjects: projectAgg.total[0]?.count ?? 0,
+      totalTasks: taskAgg.total[0]?.count ?? 0,
+      totalProjectInProgress: groupCount(
+        projectAgg.statusCounts,
+        "In Progress"
+      ),
+      totalTaskCompleted: groupCount(taskAgg.statusCounts, "Done"),
+      totalTaskToDo: groupCount(taskAgg.statusCounts, "To Do"),
+      totalTaskInProgress: groupCount(taskAgg.statusCounts, "In Progress"),
+    };
 
-    const totalTaskCompleted = tasks.filter(
-      (task) => task.status === "Done"
-    ).length;
-
-    const totalTaskToDo = tasks.filter((task) => task.status === "To Do")
-      .length;
-
-    const totalTaskInProgress = tasks.filter(
-      (task) => task.status === "In Progress"
-    ).length;
-
-    const upcomingTasks = tasks
-      .filter((task) => task.status !== "Done")
-      .filter((task) => {
-        const taskDate = new Date(task.dueDate);
-        const today = new Date();
-        return (
-          taskDate > today &&
-          taskDate <= new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000)
-        );
-      });
-
+    // fixed templates, filled from the $group buckets (unknown status /
+    // priority values stay at 0, same as the old switch statements)
     const taskTrendsData = [
       { name: "Sun", completed: 0, inProgress: 0, todo: 0 },
       { name: "Mon", completed: 0, inProgress: 0, todo: 0 },
@@ -393,45 +558,16 @@ const getWorkspaceStats = async (req, res) => {
       { name: "Sat", completed: 0, inProgress: 0, todo: 0 },
     ];
 
-    // D4: bucket by createdAt with UTC day math (the container's TZ must not
-    // shift which day a task lands in, nor the weekday label)
-    const last7Days = Array.from({ length: 7 }, (_, i) => {
-      const date = new Date();
-      date.setUTCDate(date.getUTCDate() - i);
-      return date;
-    }).reverse();
-
-    for (const task of tasks) {
-      const taskDate = new Date(task.createdAt);
-
-      const dayInDate = last7Days.findIndex(
-        (date) =>
-          date.getUTCDate() === taskDate.getUTCDate() &&
-          date.getUTCMonth() === taskDate.getUTCMonth() &&
-          date.getUTCFullYear() === taskDate.getUTCFullYear()
+    const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    for (const bucket of taskAgg.trends) {
+      const dayData = taskTrendsData.find(
+        (day) => day.name === weekdayNames[bucket._id - 1]
       );
 
-      if (dayInDate !== -1) {
-        const dayName = last7Days[dayInDate].toLocaleDateString("en-US", {
-          weekday: "short",
-          timeZone: "UTC",
-        });
-
-        const dayData = taskTrendsData.find((day) => day.name === dayName);
-
-        if (dayData) {
-          switch (task.status) {
-            case "Done":
-              dayData.completed++;
-              break;
-            case "In Progress":
-              dayData.inProgress++;
-              break;
-            case "To Do":
-              dayData.todo++;
-              break;
-          }
-        }
+      if (dayData) {
+        dayData.completed += bucket.completed;
+        dayData.inProgress += bucket.inProgress;
+        dayData.todo += bucket.todo;
       }
     }
 
@@ -443,23 +579,13 @@ const getWorkspaceStats = async (req, res) => {
       { name: "Cancelled", value: 0, color: "#ef4444" },
     ];
 
-    for (const project of projects) {
-      switch (project.status) {
-        case "Completed":
-          projectStatusData[0].value++;
-          break;
-        case "In Progress":
-          projectStatusData[1].value++;
-          break;
-        case "Planning":
-          projectStatusData[2].value++;
-          break;
-        case "On Hold":
-          projectStatusData[3].value++;
-          break;
-        case "Cancelled":
-          projectStatusData[4].value++;
-          break;
+    for (const group of projectAgg.statusCounts) {
+      const slice = projectStatusData.find(
+        (entry) => entry.name === group._id
+      );
+
+      if (slice) {
+        slice.value = group.count;
       }
     }
 
@@ -469,46 +595,19 @@ const getWorkspaceStats = async (req, res) => {
       { name: "Low", value: 0, color: "#6b7280" },
     ];
 
-    for (const task of tasks) {
-      switch (task.priority) {
-        case "High":
-          taskPriorityData[0].value++;
-          break;
-        case "Medium":
-          taskPriorityData[1].value++;
-          break;
-        case "Low":
-          taskPriorityData[2].value++;
-          break;
+    for (const group of taskAgg.priorityCounts) {
+      const slice = taskPriorityData.find(
+        (entry) => entry.name === group._id
+      );
+
+      if (slice) {
+        slice.value = group.count;
       }
     }
 
-    const workspaceProductivityData = [];
-
-    for (const project of projects) {
-      const projectTask = tasks.filter(
-        (task) => task.project.toString() === project._id.toString()
-      );
-
-      const completedTask = projectTask.filter(
-        (task) => task.status === "Done" && task.isArchived === false
-      );
-
-      workspaceProductivityData.push({
-        name: project.title,
-        completed: completedTask.length,
-        total: projectTask.length,
-      });
-    }
-
-    const stats = {
-      totalProjects,
-      totalTasks,
-      totalProjectInProgress,
-      totalTaskCompleted,
-      totalTaskToDo,
-      totalTaskInProgress,
-    };
+    const workspaceProductivityData = projectAgg.productivity.map(
+      ({ name, completed, total }) => ({ name, completed, total })
+    );
 
     res.status(200).json({
       stats,
@@ -516,8 +615,8 @@ const getWorkspaceStats = async (req, res) => {
       projectStatusData,
       taskPriorityData,
       workspaceProductivityData,
-      upcomingTasks,
-      recentProjects: projects.slice(0, 5),
+      upcomingTasks: taskAgg.upcoming,
+      recentProjects: projectAgg.recent,
     });
   } catch (error) {
     res.status(500).json({
