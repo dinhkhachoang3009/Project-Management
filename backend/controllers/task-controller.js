@@ -46,7 +46,7 @@ const checkTaskPermission = async (taskId, userId, allowedRoles) => {
     };
   }
 
-  return { task, project, error: null };
+  return { task, project, role: userRole, error: null };
 };
 
 const createTask = async (req, res) => {
@@ -70,13 +70,19 @@ const createTask = async (req, res) => {
       });
     }
 
-    let taskAssignees = assignees || [];
-    const currentUserId = req.user._id.toString();
-    const isCurrentUserInAssignees = taskAssignees.some(
-      (id) => id === currentUserId || (id && id.toString() === currentUserId)
-    );
-    if (!isCurrentUserInAssignees) {
-      taskAssignees.push(req.user._id);
+    // Batch 3 Task A: only managers may pick assignees at creation — any
+    // other creator gets their requested list stripped down to just
+    // themselves (creator auto-add now applies to managers only).
+    let taskAssignees =
+      userRole === "manager" ? assignees || [] : [req.user._id];
+    if (userRole === "manager") {
+      const currentUserId = req.user._id.toString();
+      const isCurrentUserInAssignees = taskAssignees.some(
+        (id) => id === currentUserId || (id && id.toString() === currentUserId)
+      );
+      if (!isCurrentUserInAssignees) {
+        taskAssignees.push(req.user._id);
+      }
     }
 
     const { error: assigneeError, status: assigneeStatus } =
@@ -256,12 +262,25 @@ const updateTaskStatus = async (req, res) => {
     const { taskId } = req.params;
     const { status } = req.body;
 
-    const { task, error, status: statusCode } = await checkTaskPermission(
+    // Batch 3 Task A: status changes are manager-only, or contributor IF
+    // assignee. Other task edits (title/description/priority) keep the v2
+    // contributor-write rule — only this and assignees were tightened.
+    const { task, role, error, status: statusCode } = await checkTaskPermission(
       taskId,
-      req.user._id,
-      ["manager", "contributor"]
+      req.user._id
     );
     if (error) return res.status(statusCode).json({ message: error });
+
+    const isAssignee = task.assignees.some(
+      (a) => a.toString() === req.user._id.toString()
+    );
+    const canChangeStatus =
+      role === "manager" || (role === "contributor" && isAssignee);
+    if (!canChangeStatus) {
+      return res
+        .status(403)
+        .json({ message: "You do not have permission to perform this action" });
+    }
 
     task.status = status;
     await task.save();
@@ -315,10 +334,11 @@ const updateTaskAssignees = async (req, res) => {
     const { taskId } = req.params;
     const { assignees } = req.body;
 
+    // Batch 3 Task A: assignee-list edits are manager-only.
     const { task, project, error, status } = await checkTaskPermission(
       taskId,
       req.user._id,
-      ["manager", "contributor"]
+      ["manager"]
     );
     if (error) return res.status(status).json({ message: error });
 

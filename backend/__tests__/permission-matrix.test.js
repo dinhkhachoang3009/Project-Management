@@ -26,7 +26,9 @@ const agent = request(app);
 // - comment reads = canViewComments (project manager/contributor OR ws
 //   admin/owner) — R4, Task 4
 // - comment writes = resolveTaskMember (project membership) — R4 write rule
-// - checkTaskPermission (task mutations incl. assignees) = project role
+// - task mutations: project role checkTaskPermission; since Batch 3 Task A
+//   assignees are manager-only and status is manager OR contributor-if-
+//   assignee; title/description/priority keep the v2 contributor-write rule
 // - project PUT/DELETE = project manager OR workspace owner/admin (D2)
 // If a cell disagrees with the code, STOP and ledger it — never loosen
 // the test to make it pass.
@@ -40,9 +42,10 @@ const agent = request(app);
 //   → 403 — ws membership is the only read gate (task-controller
 //   getProjectTasks/getTaskById; project-controller getProjectDetails)
 // - project-gated writes → 201/200 — createTask's inline project-membership
-//   gate and postComment's resolveTaskMember (project membership only) and
-//   assignees through checkTaskPermission (project role only), so an
-//   orphaned manager or contributor still writes (libs/permissions.js)
+//   gate and postComment's resolveTaskMember (project membership only); the
+//   orphaned manager also writes assignees (project role "manager"), while
+//   the orphaned contributor does NOT — Batch 3 Task A made assignees
+//   manager-only, so that cell answers 403 (libs/permissions.js)
 // - comment reads → 200 — canViewComments accepts a manager/contributor
 //   projectRole regardless of wsRole, so orphans keep read+write on
 //   comments (same project-gated asymmetry as the writes)
@@ -90,7 +93,7 @@ const expectFor = (wsRole, projectRole) => {
       ["manager", "contributor"].includes(projectRole) || wsLeader ? 200 : 403,
     postComment: inProject ? 201 : 403,
     assignees:
-      inProject && ["manager", "contributor"].includes(projectRole) ? 200 : 403,
+      inProject && projectRole === "manager" ? 200 : 403,
   };
 };
 

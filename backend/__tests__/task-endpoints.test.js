@@ -207,3 +207,183 @@ describe("task detail endpoints (H2c)", () => {
     ).toBe(true);
   });
 });
+
+// Batch 3 Task A — permission tightening:
+// - task STATUS changes: project manager, or contributor IF assignee
+// - assignee-list edits: project manager only
+// - task creation: non-manager creators get their assignees stripped to self
+// (title/description/priority keep the v2 contributor-write rule — untouched)
+describe("task permission tightening (Batch 3 Task A)", () => {
+  let stopTestDb;
+  let manager; // project manager, never an assignee of assignedTask
+  let contributor; // contributor AND assignee of assignedTask
+  let contributorB; // contributor, assignee of NO task
+  let managerToken;
+  let contributorToken;
+  let contributorBToken;
+  let projectId;
+  let assignedTaskId; // assignees: [contributor]
+
+  beforeAll(async () => {
+    const { uri, stop } = await startTestDb();
+    stopTestDb = stop;
+    await mongoose.connect(uri);
+
+    manager = await User.create({
+      name: "Tighten Manager",
+      email: "tighten-manager@test.local",
+      password: await bcrypt.hash("KnownPass123", 10),
+      isEmailVerified: true,
+    });
+    contributor = await User.create({
+      name: "Tighten Contributor",
+      email: "tighten-contributor@test.local",
+      password: await bcrypt.hash("KnownPass123", 10),
+      isEmailVerified: true,
+    });
+    contributorB = await User.create({
+      name: "Tighten Contributor B",
+      email: "tighten-contributor-b@test.local",
+      password: await bcrypt.hash("KnownPass123", 10),
+      isEmailVerified: true,
+    });
+
+    managerToken = jwt.default.sign({ userId: manager._id }, TEST_JWT_SECRET, { expiresIn: "1d" });
+    contributorToken = jwt.default.sign({ userId: contributor._id }, TEST_JWT_SECRET, { expiresIn: "1d" });
+    contributorBToken = jwt.default.sign({ userId: contributorB._id }, TEST_JWT_SECRET, { expiresIn: "1d" });
+
+    const workspace = await (await import("../models/workspace.js")).default.create({
+      name: "Tighten WS",
+      color: "#FF5733",
+      owner: manager._id,
+      members: [
+        { user: manager._id, role: "owner" },
+        { user: contributor._id, role: "member" },
+        { user: contributorB._id, role: "member" },
+      ],
+    });
+
+    const project = await Project.create({
+      title: "Tighten Project",
+      description: "",
+      status: "Planning",
+      startDate: new Date(),
+      dueDate: new Date(),
+      createdBy: manager._id,
+      workspace: workspace._id,
+      members: [
+        { user: manager._id, role: "manager" },
+        { user: contributor._id, role: "contributor" },
+        { user: contributorB._id, role: "contributor" },
+      ],
+      tags: [],
+    });
+    projectId = project._id;
+
+    assignedTaskId = (
+      await Task.create({
+        title: "Assigned Task",
+        priority: "High",
+        status: "To Do",
+        project: projectId,
+        assignees: [contributor._id],
+        createdBy: manager._id,
+      })
+    )._id.toString();
+  });
+
+  afterAll(async () => {
+    await mongoose.disconnect();
+    await stopTestDb();
+  });
+
+  test("contributor who IS an assignee PUT status → 200, persists", async () => {
+    const res = await agent
+      .put(`/api-v1/tasks/${assignedTaskId}/status`)
+      .set("Authorization", `Bearer ${contributorToken}`)
+      .send({ status: "In Progress" });
+    expect(res.status).toBe(200);
+
+    const fresh = await Task.findById(assignedTaskId).lean();
+    expect(fresh.status).toBe("In Progress");
+  });
+
+  test("contributor who is NOT an assignee PUT status → 403, status unchanged", async () => {
+    const res = await agent
+      .put(`/api-v1/tasks/${assignedTaskId}/status`)
+      .set("Authorization", `Bearer ${contributorBToken}`)
+      .send({ status: "Done" });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe(
+      "You do not have permission to perform this action"
+    );
+
+    const fresh = await Task.findById(assignedTaskId).lean();
+    expect(fresh.status).toBe("In Progress");
+  });
+
+  test("manager who is NOT an assignee PUT status → 200", async () => {
+    const res = await agent
+      .put(`/api-v1/tasks/${assignedTaskId}/status`)
+      .set("Authorization", `Bearer ${managerToken}`)
+      .send({ status: "Done" });
+    expect(res.status).toBe(200);
+
+    const fresh = await Task.findById(assignedTaskId).lean();
+    expect(fresh.status).toBe("Done");
+  });
+
+  test("contributor PUT assignees → 403, assignees unchanged", async () => {
+    const res = await agent
+      .put(`/api-v1/tasks/${assignedTaskId}/assignees`)
+      .set("Authorization", `Bearer ${contributorToken}`)
+      .send({ assignees: [contributorB._id.toString()] });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe(
+      "You do not have permission to perform this action"
+    );
+
+    const fresh = await Task.findById(assignedTaskId).lean();
+    expect(fresh.assignees.map(String)).toEqual([contributor._id.toString()]);
+  });
+
+  test("manager PUT assignees → 200, persists", async () => {
+    const res = await agent
+      .put(`/api-v1/tasks/${assignedTaskId}/assignees`)
+      .set("Authorization", `Bearer ${managerToken}`)
+      .send({ assignees: [contributorB._id.toString()] });
+    expect(res.status).toBe(200);
+
+    const fresh = await Task.findById(assignedTaskId).lean();
+    expect(fresh.assignees.map(String)).toEqual([contributorB._id.toString()]);
+  });
+
+  test("contributor POST task with assignees:[other] → 201, assignees stripped to [self]", async () => {
+    const res = await agent
+      .post(`/api-v1/tasks/${projectId}`)
+      .set("Authorization", `Bearer ${contributorToken}`)
+      .send({
+        title: "Contributor Created",
+        assignees: [contributorB._id.toString()],
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.assignees.map(String)).toEqual([contributor._id.toString()]);
+
+    const fresh = await Task.findById(res.body._id).lean();
+    expect(fresh.assignees.map(String)).toEqual([contributor._id.toString()]);
+  });
+
+  test("manager POST task with assignees:[other] → 201, assignees kept (+creator)", async () => {
+    const res = await agent
+      .post(`/api-v1/tasks/${projectId}`)
+      .set("Authorization", `Bearer ${managerToken}`)
+      .send({
+        title: "Manager Created",
+        assignees: [contributorB._id.toString()],
+      });
+    expect(res.status).toBe(201);
+    const ids = res.body.assignees.map(String);
+    expect(ids).toContain(contributorB._id.toString());
+    expect(ids).toContain(manager._id.toString());
+  });
+});
