@@ -5,6 +5,7 @@ import userRoutes from "./user.js";
 import workspaceRoutes from "./workspace.js";
 import projectRoutes from "./project.js";
 import taskRoutes from "./task.js";
+import notificationRoutes from "./notification.js";
 
 const router = express.Router();
 
@@ -13,5 +14,6 @@ router.use("/users", userRoutes);
 router.use("/workspaces", workspaceRoutes);
 router.use("/projects", projectRoutes);
 router.use("/tasks", taskRoutes);
+router.use("/notifications", notificationRoutes);
 
 export default router;
