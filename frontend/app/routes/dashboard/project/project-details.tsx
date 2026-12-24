@@ -235,16 +235,38 @@ const ProjectDetails = () => {
           </div>
 
           <TabsContent value="all" className="m-0">
-            <TaskBoard tasks={filteredTasks} readOnly={!canCreateTask} />
+            {/* Batch 3 Task A mirror: status buttons are gated per-task
+                (manager, or contributor-assignee) — pass the viewer's project
+                role down so each card can combine it with its own assignees. */}
+            <TaskBoard
+              tasks={filteredTasks}
+              readOnly={!canCreateTask}
+              projectRole={userProjectRole}
+            />
           </TabsContent>
           <TabsContent value="todo" className="m-0">
-            <TaskColumn title="To Do" tasks={filteredTasks} readOnly={!canCreateTask} />
+            <TaskColumn
+              title="To Do"
+              tasks={filteredTasks}
+              readOnly={!canCreateTask}
+              projectRole={userProjectRole}
+            />
           </TabsContent>
           <TabsContent value="in-progress" className="m-0">
-            <TaskColumn title="In Progress" tasks={filteredTasks} readOnly={!canCreateTask} />
+            <TaskColumn
+              title="In Progress"
+              tasks={filteredTasks}
+              readOnly={!canCreateTask}
+              projectRole={userProjectRole}
+            />
           </TabsContent>
           <TabsContent value="done" className="m-0">
-            <TaskColumn title="Done" tasks={filteredTasks} readOnly={!canCreateTask} />
+            <TaskColumn
+              title="Done"
+              tasks={filteredTasks}
+              readOnly={!canCreateTask}
+              projectRole={userProjectRole}
+            />
           </TabsContent>
         </Tabs>
       </div>
@@ -275,21 +297,39 @@ const ProjectDetails = () => {
   );
 };
 
-const TaskBoard = ({ tasks, readOnly }: { tasks: Task[]; readOnly?: boolean }) => {
+const TaskBoard = ({
+  tasks,
+  readOnly,
+  projectRole,
+}: {
+  tasks: Task[];
+  readOnly?: boolean;
+  projectRole?: string | null;
+}) => {
   const todoTasks = tasks.filter((t) => t.status === "To Do");
   const inProgressTasks = tasks.filter((t) => t.status === "In Progress");
   const doneTasks = tasks.filter((t) => t.status === "Done");
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <TaskColumn title="To Do" tasks={todoTasks} readOnly={readOnly} />
-      <TaskColumn title="In Progress" tasks={inProgressTasks} readOnly={readOnly} />
-      <TaskColumn title="Done" tasks={doneTasks} readOnly={readOnly} />
+      <TaskColumn title="To Do" tasks={todoTasks} readOnly={readOnly} projectRole={projectRole} />
+      <TaskColumn title="In Progress" tasks={inProgressTasks} readOnly={readOnly} projectRole={projectRole} />
+      <TaskColumn title="Done" tasks={doneTasks} readOnly={readOnly} projectRole={projectRole} />
     </div>
   );
 };
 
-const TaskColumn = ({ title, tasks, readOnly }: { title: string; tasks: Task[]; readOnly?: boolean }) => {
+const TaskColumn = ({
+  title,
+  tasks,
+  readOnly,
+  projectRole,
+}: {
+  title: string;
+  tasks: Task[];
+  readOnly?: boolean;
+  projectRole?: string | null;
+}) => {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -303,7 +343,14 @@ const TaskColumn = ({ title, tasks, readOnly }: { title: string; tasks: Task[]; 
             No tasks yet
           </div>
         ) : (
-          tasks.map((task) => <TaskCard key={task._id} task={task} readOnly={readOnly} />)
+          tasks.map((task) => (
+            <TaskCard
+              key={task._id}
+              task={task}
+              readOnly={readOnly}
+              projectRole={projectRole}
+            />
+          ))
         )}
       </div>
     </div>

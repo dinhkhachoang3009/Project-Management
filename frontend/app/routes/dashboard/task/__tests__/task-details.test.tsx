@@ -3,12 +3,14 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import TaskDetails from '../task-details';
 
-const { taskByIdMock, workspaceDetailsMock, taskTitleProps, commentSectionProps } =
+const { taskByIdMock, workspaceDetailsMock, taskTitleProps, commentSectionProps, taskStatusProps, taskAssigneesProps } =
   vi.hoisted(() => ({
     taskByIdMock: vi.fn(),
     workspaceDetailsMock: vi.fn(),
     taskTitleProps: vi.fn(),
     commentSectionProps: vi.fn(),
+    taskStatusProps: vi.fn(),
+    taskAssigneesProps: vi.fn(),
   }));
 
 vi.mock('@/provider/auth-context', () => ({
@@ -51,6 +53,24 @@ vi.mock('@/components/task/task-title', () => ({
   },
 }));
 
+// Captures the readOnly prop task-details computes for the status gate
+// (Batch 3 Task A mirror: manager OR contributor-assignee).
+vi.mock('@/components/task/task-status-selector', () => ({
+  TaskStatusSelector: (props: Record<string, unknown>) => {
+    taskStatusProps(props);
+    return <div data-testid="status-selector">{String(props.status)}</div>;
+  },
+}));
+
+// Captures the readOnly prop task-details computes for the assignee gate
+// (Batch 3 Task A mirror: manager-only).
+vi.mock('@/components/task/task-assignees-selector', () => ({
+  TaskAssigneesSelector: (props: Record<string, unknown>) => {
+    taskAssigneesProps(props);
+    return <div data-testid="assignees-selector">Assignees</div>;
+  },
+}));
+
 vi.mock('@/components/task/task-activity', () => ({
   TaskActivity: () => <div data-testid="task-activity">Activity</div>,
 }));
@@ -74,12 +94,20 @@ const renderTaskDetails = () =>
     </MemoryRouter>
   );
 
+const mkAssignee = (userId: string) => ({
+  _id: userId,
+  name: userId,
+  email: `${userId}@x.com`,
+});
+
 const setup = ({
   projectMembers,
   workspaceRole,
+  assignees = [],
 }: {
   projectMembers?: { user: { _id: string }; role: string }[];
   workspaceRole?: string | null;
+  assignees?: { _id: string; name: string }[];
 }) => {
   taskByIdMock.mockReturnValue({
     data: {
@@ -91,7 +119,7 @@ const setup = ({
         priority: 'Medium',
         subtasks: [],
         watchers: [],
-        assignees: [],
+        assignees,
         createdAt: new Date().toISOString(),
       },
       project: { _id: 'p1', title: 'Project One', members: projectMembers },
@@ -162,6 +190,8 @@ describe('TaskDetails — read-only observers (Permission Model v2 fix wave C2)'
   beforeEach(() => {
     taskTitleProps.mockClear();
     commentSectionProps.mockClear();
+    taskStatusProps.mockClear();
+    taskAssigneesProps.mockClear();
   });
 
   const expectReadOnlyPage = () => {
@@ -170,6 +200,9 @@ describe('TaskDetails — read-only observers (Permission Model v2 fix wave C2)'
     // title edit affordance hidden (readOnly passes through to TaskTitle)
     const titleProps = taskTitleProps.mock.calls.at(-1)?.[0];
     expect(titleProps).toMatchObject({ readOnly: true });
+    // status + assignees gated by the Batch 3 Task A mirror helpers
+    expect(taskStatusProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: true });
+    expect(taskAssigneesProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: true });
     // archive + watch affordances hidden (watch requires project membership)
     expect(screen.queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Watch' })).not.toBeInTheDocument();
@@ -203,15 +236,53 @@ describe('TaskDetails — read-only observers (Permission Model v2 fix wave C2)'
     expectReadOnlyPage();
   });
 
-  test('keeps the page editable for a project contributor', () => {
-    setup({ projectMembers: [mkMember('user-1', 'contributor')], workspaceRole: 'member' });
+  test('gates a project contributor who is NOT an assignee: status + assignees read-only, the rest editable', () => {
+    setup({
+      projectMembers: [mkMember('user-1', 'contributor')],
+      workspaceRole: 'member',
+      assignees: [mkAssignee('user-2')],
+    });
     renderTaskDetails();
 
-    expect(screen.getAllByRole('combobox')).toHaveLength(2);
+    // only the priority select stays editable (v2 rule kept); status + assignees are gated
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
     const titleProps = taskTitleProps.mock.calls.at(-1)?.[0];
     expect(titleProps).toMatchObject({ readOnly: false });
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Watch' })).toBeInTheDocument();
     expect(commentSectionProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: false });
+    // Batch 3 Task A mirror: BE 403s a contributor non-assignee on status, and
+    // any contributor on assignees
+    expect(taskStatusProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: true });
+    expect(taskAssigneesProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: true });
+  });
+
+  test('lets a project contributor who IS an assignee change status, but not edit assignees', () => {
+    setup({
+      projectMembers: [mkMember('user-1', 'contributor')],
+      workspaceRole: 'member',
+      assignees: [mkAssignee('user-1')],
+    });
+    renderTaskDetails();
+
+    expect(taskStatusProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: false });
+    expect(taskAssigneesProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: true });
+    // priority keeps the v2 contributor-write rule
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    const titleProps = taskTitleProps.mock.calls.at(-1)?.[0];
+    expect(titleProps).toMatchObject({ readOnly: false });
+  });
+
+  test('lets a project manager change status and edit assignees', () => {
+    setup({
+      projectMembers: [mkMember('user-1', 'manager')],
+      workspaceRole: 'member',
+    });
+    renderTaskDetails();
+
+    expect(taskStatusProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: false });
+    expect(taskAssigneesProps.mock.calls.at(-1)?.[0]).toMatchObject({ readOnly: false });
+    // priority keeps the v2 contributor-write rule
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
   });
 });

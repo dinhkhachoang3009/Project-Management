@@ -36,6 +36,32 @@ interface ProjectLike {
 const getUserIdFromMember = (user: string | { _id: string }): string =>
   typeof user === "string" ? user : user._id;
 
+// Batch 3 Task A mirror: mirrors the backend gate in task-controller.js
+// updateTaskStatus — a project manager can change a task's status, or a
+// contributor IF they are an assignee of that task. Everyone else (incl. a
+// contributor who is not on the task) gets 403 from the backend, so the FE
+// must not render the status controls. Assignee ids are compared as strings,
+// handling both populated objects and raw ids (same pattern as
+// getUserIdFromMember above).
+export const canChangeTaskStatus = (
+  projectRole: string | null | undefined,
+  userId: string | undefined,
+  task: { assignees?: (string | { _id: string })[] }
+): boolean => {
+  if (projectRole === "manager") return true;
+  if (projectRole !== "contributor") return false;
+  const uid = userId?.toString();
+  return !!task.assignees?.some((a) => getUserIdFromMember(a) === uid);
+};
+
+// Batch 3 Task A mirror: mirrors the backend gate in task-controller.js
+// updateTaskAssignees — only a project manager may edit the assignee list;
+// a contributor gets 403 from the backend, so the FE must not render the
+// editor.
+export const canEditAssignees = (
+  projectRole: string | null | undefined
+): boolean => projectRole === "manager";
+
 // D2 delete listing (Settings): the projects a user may delete — every
 // project when they are a workspace owner/admin, else only the ones they
 // manage. Mirrors the backend deleteProject gate.

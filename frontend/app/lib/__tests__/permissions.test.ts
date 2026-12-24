@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
+  canChangeTaskStatus,
+  canEditAssignees,
   canManageProject,
   canManageWorkspace,
   canViewComments,
@@ -110,6 +112,65 @@ describe('canManageWorkspace (Permission Model v2 Phase 2, R2 — mirror of BE c
   test('missing workspace role cannot create projects', () => {
     expect(canManageWorkspace(null)).toBe(false);
     expect(canManageWorkspace(undefined)).toBe(false);
+  });
+});
+
+describe('canChangeTaskStatus (Batch 3 Task B — mirror of BE updateTaskStatus gate)', () => {
+  test('project manager can change status of any task, assignee or not', () => {
+    expect(canChangeTaskStatus('manager', 'user-1', { assignees: [] })).toBe(true);
+    expect(canChangeTaskStatus('manager', 'user-1', { assignees: ['user-2'] })).toBe(true);
+    expect(canChangeTaskStatus('manager', 'user-1', {})).toBe(true);
+  });
+
+  test('project manager needs no user id (role check suffices, like the BE)', () => {
+    expect(canChangeTaskStatus('manager', undefined, { assignees: ['user-2'] })).toBe(true);
+  });
+
+  test('project contributor who is an assignee (string id) can change status', () => {
+    expect(canChangeTaskStatus('contributor', 'user-1', { assignees: ['user-1'] })).toBe(true);
+    expect(
+      canChangeTaskStatus('contributor', 'user-1', { assignees: ['user-2', 'user-1'] })
+    ).toBe(true);
+  });
+
+  test('project contributor who is a populated-object assignee can change status', () => {
+    expect(
+      canChangeTaskStatus('contributor', 'user-1', {
+        assignees: [{ _id: 'user-2' }, { _id: 'user-1' }],
+      })
+    ).toBe(true);
+  });
+
+  test('project contributor who is NOT an assignee cannot change status', () => {
+    expect(canChangeTaskStatus('contributor', 'user-1', { assignees: ['user-2'] })).toBe(false);
+    expect(canChangeTaskStatus('contributor', 'user-1', { assignees: [] })).toBe(false);
+    expect(canChangeTaskStatus('contributor', 'user-1', {})).toBe(false);
+  });
+
+  test('contributor with no user id cannot change status', () => {
+    expect(canChangeTaskStatus('contributor', undefined, { assignees: ['user-1'] })).toBe(false);
+  });
+
+  test('every non-manager/non-assignee role cannot change status, even on own task', () => {
+    expect(canChangeTaskStatus(null, 'user-1', { assignees: ['user-1'] })).toBe(false);
+    expect(canChangeTaskStatus(undefined, 'user-1', { assignees: ['user-1'] })).toBe(false);
+    expect(canChangeTaskStatus('viewer', 'user-1', { assignees: ['user-1'] })).toBe(false);
+  });
+});
+
+describe('canEditAssignees (Batch 3 Task B — mirror of BE updateTaskAssignees gate)', () => {
+  test('project manager can edit the assignee list', () => {
+    expect(canEditAssignees('manager')).toBe(true);
+  });
+
+  test('project contributor cannot edit the assignee list (BE now 403s)', () => {
+    expect(canEditAssignees('contributor')).toBe(false);
+  });
+
+  test('missing project role cannot edit the assignee list', () => {
+    expect(canEditAssignees(null)).toBe(false);
+    expect(canEditAssignees(undefined)).toBe(false);
+    expect(canEditAssignees('viewer')).toBe(false);
   });
 });
 

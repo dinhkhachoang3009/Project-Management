@@ -20,7 +20,7 @@ import {
 import { useUserProjectRole, useUserWorkspaceRole } from "@/hooks/use-project";
 import { useGetWorkspaceDetailsQuery } from "@/hooks/use-workspace";
 import { useAuth } from "@/provider/auth-context";
-import { canViewComments } from "@/lib/permissions";
+import { canChangeTaskStatus, canEditAssignees, canViewComments } from "@/lib/permissions";
 import type { Project, Task, Workspace } from "@/types";
 import { getTaskPriorityColor } from "@/lib";
 import { NoDataFound } from "@/components/no-data-found";
@@ -84,6 +84,12 @@ const TaskDetails = () => {
   // plain ws members / ws admins-owners not in the project (userRole null).
   // Same predicate shape as canCreateTask in project-details.tsx.
   const isReadOnly = !["manager", "contributor"].includes(userRole ?? "");
+
+  // Batch 3 Task A mirror: status = manager OR contributor-if-assignee;
+  // assignee-list edit = manager only. Title/description/priority/comments/
+  // watch keep the existing v2 gating via isReadOnly above.
+  const canChangeStatus = canChangeTaskStatus(userRole, user?._id, task);
+  const canEditAssigneeList = canEditAssignees(userRole);
 
   const isUserWatching = task?.watchers?.some(
     (watcher) => watcher._id.toString() === user?._id?.toString()
@@ -184,7 +190,11 @@ const TaskDetails = () => {
               </div>
 
               <div className="flex items-center gap-2 mt-4 md:mt-0">
-                <TaskStatusSelector status={task.status} taskId={task._id} readOnly={isReadOnly} />
+                <TaskStatusSelector
+                  status={task.status}
+                  taskId={task._id}
+                  readOnly={!canChangeStatus}
+                />
               </div>
             </div>
 
@@ -207,7 +217,7 @@ const TaskDetails = () => {
                   user: m.user,
                   role: m.role,
                 })) || []}
-                readOnly={isReadOnly}
+                readOnly={!canEditAssigneeList}
               />
             </div>
 

@@ -60,12 +60,13 @@ const mkMember = (userId: string, role: string) => ({
   role,
 });
 
-const mkTask = (id: string, title: string) => ({
+const mkTask = (id: string, title: string, assignees: { _id: string; name: string }[] = []) => ({
   _id: id,
   title,
   status: 'To Do',
   priority: 'Medium',
   project: 'p1',
+  assignees,
 });
 
 const renderProjectDetails = () =>
@@ -85,15 +86,17 @@ const setup = ({
   workspaceRole,
   joinRequestCount = 0,
   myJoinRequestStatus = 'none',
+  taskAssignees = [],
 }: {
   projectMembers?: { user: { _id: string }; role: string }[];
   workspaceRole?: string | null;
   joinRequestCount?: number;
   myJoinRequestStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  taskAssignees?: { _id: string; name: string }[];
 }) => {
   projectTasksMock.mockReturnValue({
     data: {
-      tasks: [mkTask('task-1', 'Task One')],
+      tasks: [mkTask('task-1', 'Task One', taskAssignees)],
       project: { _id: 'p1', title: 'Project One', members: projectMembers },
     },
     isLoading: false,
@@ -148,11 +151,37 @@ describe('ProjectDetails — non-member read-only board (Permission Model v2, Ta
     ).not.toBeInTheDocument();
   });
 
-  test('shows edit affordances for a project contributor', () => {
+  // Batch 3 Task A mirror rewrite: status buttons on the board are now
+  // per-task gated (manager, or contributor-assignee) — a contributor who is
+  // not an assignee of the task no longer sees them, while task creation
+  // keeps the v2 contributor rule.
+  test('hides the status buttons for a project contributor who is NOT an assignee, but keeps Add Task', () => {
     setup({ projectMembers: [mkMember('user-1', 'contributor')], workspaceRole: 'member' });
     renderProjectDetails();
 
     expect(screen.getByRole('button', { name: 'Add Task' })).toBeInTheDocument();
+    expect(screen.queryByTitle('Mark as Done')).not.toBeInTheDocument();
+  });
+
+  test('shows the status buttons for a project contributor who IS an assignee of the task', () => {
+    setup({
+      projectMembers: [mkMember('user-1', 'contributor')],
+      workspaceRole: 'member',
+      taskAssignees: [{ _id: 'user-1', name: 'Test User' }],
+    });
+    renderProjectDetails();
+
+    expect(screen.getByRole('button', { name: 'Add Task' })).toBeInTheDocument();
+    expect(screen.getByTitle('Mark as Done')).toBeInTheDocument();
+  });
+
+  test('shows the status buttons for a project manager regardless of assignees', () => {
+    setup({
+      projectMembers: [mkMember('user-1', 'manager')],
+      workspaceRole: 'member',
+    });
+    renderProjectDetails();
+
     expect(screen.getByTitle('Mark as Done')).toBeInTheDocument();
   });
 });

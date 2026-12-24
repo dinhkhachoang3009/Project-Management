@@ -8,17 +8,26 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useUpdateTaskStatus } from "@/hooks/use-task";
 import { getTaskPriorityColor } from "@/lib";
+import { canChangeTaskStatus } from "@/lib/permissions";
+import { useAuth } from "@/provider/auth-context";
 import { toast } from "sonner";
 
 interface TaskCardProps {
   task: Task;
   readOnly?: boolean;
+  projectRole?: string | null;
 }
 
-export const TaskCard = ({ task, readOnly }: TaskCardProps) => {
+export const TaskCard = ({ task, readOnly, projectRole }: TaskCardProps) => {
   const navigate = useNavigate();
   const { workspaceId } = useParams();
+  const { user } = useAuth();
   const { mutate: updateStatus } = useUpdateTaskStatus();
+
+  // Batch 3 Task A mirror: the backend 403s a status change unless the caller
+  // is a project manager or a contributor who is an assignee of THIS task,
+  // so the one-click status buttons are hidden for everyone else.
+  const canChangeStatus = canChangeTaskStatus(projectRole, user?._id, task);
 
   const handleStatusChange = (e: React.MouseEvent, status: TaskStatus) => {
     e.stopPropagation();
@@ -49,7 +58,7 @@ export const TaskCard = ({ task, readOnly }: TaskCardProps) => {
             {task.priority}
           </Badge>
 
-          {!readOnly && (
+          {!readOnly && canChangeStatus && (
             <div className="flex gap-1">
               {task.status !== "To Do" && (
                 <Button
